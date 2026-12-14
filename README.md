@@ -1,7 +1,7 @@
 # 5-coil plus field simulator: run it locally
 
 Files
-- index.html          the page (inputs, field map, section, tables)
+- index.html          the page (coil and bot inputs, field map, section, force along the path, tables)
 - model.js            the field model (same physics and JSON keys as plus_field.py)
 - plus_field.py.txt   copy of the Python script, shown in the page's code panel
 
@@ -17,9 +17,9 @@ Notes
 - The page loads two Google Fonts (Inter, Space Grotesk). Offline it falls back to system fonts.
 - No build step, no npm packages. Everything runs in the browser.
 - To check the model in Node: node -e "const M=require('./model.js'); const p=new M.Platform({}); console.log(p.field(0,0,p.z_top+0.007))"
-  This should print about [0, 0, 0.01798] (Tesla) for the default input.
+  This prints the field (Tesla) 7 mm above the centre coil, bot magnets included.
 
-Python version
+Python version (also runs the path study and saves plus_field_path.png)
     pip install numpy scipy matplotlib
     python plus_field.py                 (defaults)
     python plus_field.py my_config.json  (JSON from the page's "Copy config" box)
