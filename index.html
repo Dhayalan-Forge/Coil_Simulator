@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5-coil plus field simulator</title>
+<meta name="claude:search" content="Interactive magnetic field simulator for five electromagnet coils arranged in a plus pattern. Enter coil size, turns, wire, iron core and the current in each coil, and see the field map above the coils, a vertical section, the field that reaches the neighbouring coils and their mutual inductance. A Biot-Savart style coil calculator with the matching Python script.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e8f3ed);--mute:light-dark(#5b6068,#9fb3a8);--line:light-dark(#dfe3e6,#1f3a2c);--mist:light-dark(#eafaf2,#0d2419);--acc:#00a862;--warn:light-dark(#b42318,#ff8a80);--field:light-dark(#f6f7f8,#0b1d14)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.1;margin:0}
+h1{font-size:clamp(28px,4vw,40px)}h2{font-size:22px;margin-bottom:10px}h3{font-size:16px;margin:0 0 8px}
+header{background:var(--acc);color:#04130b}
+header .wrap{padding:22px 16px 18px}
+header p{margin:6px 0 0;max-width:70ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+main .wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:24px;padding-top:20px}
+@media(max-width:900px){main .wrap{grid-template-columns:minmax(0,1fr)}}
+aside{display:flex;flex-direction:column;gap:16px}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:12px;margin:0}
+legend{font-weight:600;padding:0 6px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 10px}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:2px}
+input,select,button,textarea{font:inherit;font-size:16px;color:var(--ink)}
+input[type=number],select{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px;min-height:44px;width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:44px}
+.check input{width:20px;height:20px;accent-color:var(--acc)}
+button{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:44px;cursor:pointer}
+button.main{background:var(--acc);border-color:var(--acc);color:#04130b;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.plus{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.plus label{background:var(--mist);border-radius:8px;padding:6px 8px;color:var(--ink);font-weight:600}
+.plus input{font-weight:400}
+.derived{font-size:14px;background:var(--mist);border-radius:8px;padding:10px 12px}
+.derived div{display:flex;justify-content:space-between;gap:10px}
+.derived b{font-weight:600}
+.warn{color:var(--warn);font-weight:600}
+.status{font-size:13px;color:var(--mute);min-height:20px}
+.viz{display:flex;flex-direction:column;gap:10px}
+.canvasbox{position:relative;width:100%}
+canvas{display:block;width:100%;border-radius:8px;background:#000}
+#map,#bar,#ticks,#readout{width:min(100%,78vh);margin-inline:auto}
+.bar{height:12px;border-radius:3px}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.readout{font-size:14px;min-height:22px;font-variant-numeric:tabular-nums}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.controls label{width:auto}
+section{padding:26px 0 6px}
+section .wrap{display:block}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px}
+.card .big{font-family:"Space Grotesk",Inter,sans-serif;font-size:28px;line-height:1.1}
+.card .sub{font-size:13px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;font-size:13px;color:var(--mute)}
+.barcell{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.barcell span.b{height:10px;background:var(--acc);border-radius:2px}
+textarea{width:100%;min-height:150px;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
+pre{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:520px}
+details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.notes{max-width:75ch}
+.notes li{margin-bottom:6px}
+footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
+@media(max-width:600px){table{font-size:13px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>5-coil plus field simulator</h1>
+<p>Set the coil size, turns, core and the current in each coil. The map shows the field the five coils make together, and the tables show how much of it reaches the neighbouring coils.</p>
+</div></header>
+
+<main><div class="wrap">
+<aside>
+  <fieldset>
+    <legend>Coil currents [A]</legend>
+    <div class="plus">
+      <span></span><label>Coil 1<input type="number" id="i1" step="0.5"></label><span></span>
+      <label>Coil 2<input type="number" id="i2" step="0.5"></label>
+      <label>Coil 3<input type="number" id="i3" step="0.5"></label>
+      <label>Coil 4<input type="number" id="i4" step="0.5"></label>
+      <span></span><label>Coil 5<input type="number" id="i5" step="0.5"></label><span></span>
+    </div>
+    <p class="status" style="margin:8px 0 0">Positive current makes the field point up at the coil centre. Negative reverses it.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Coil</legend>
+    <div class="grid2">
+      <label>Body width [mm]<input type="number" id="body_w" step="1" min="5"></label>
+      <label>Body height [mm]<input type="number" id="body_h" step="1" min="5"></label>
+      <label>Flange [mm]<input type="number" id="flange" step="0.5" min="0"></label>
+      <label>Bore dia [mm]<input type="number" id="bore_d" step="0.5" min="1"></label>
+      <label>Wire dia [mm]<input type="number" id="wire_d" step="0.05" min="0.05"></label>
+      <label>Enamel [mm]<input type="number" id="enamel" step="0.01" min="0"></label>
+      <label>Turns<input type="number" id="turns" step="10" min="1"></label>
+      <label>Pitch [mm]<input type="number" id="pitch" step="5" min="5"></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Iron core</legend>
+    <label class="check"><input type="checkbox" id="core"> Core in every bore</label>
+    <div class="grid2">
+      <label>Core dia [mm]<input type="number" id="core_d" step="0.5" min="1"></label>
+      <label>Core length [mm]<input type="number" id="core_len" step="1" min="1"></label>
+      <label>Relative permeability<input type="number" id="core_mu_r" step="100" min="1"></label>
+    </div>
+  </fieldset>
+
+  <div class="derived" id="derived"></div>
+
+  <fieldset>
+    <legend>Presets</legend>
+    <div class="row">
+      <button type="button" data-preset="base">50x50x20, 350 turns</button>
+      <button type="button" data-preset="small">20x20x20, same core</button>
+      <button type="button" data-preset="tall">20x20 taller, 350 turns</button>
+    </div>
+  </fieldset>
+</aside>
+
+<div class="viz">
+  <div class="controls">
+    <label>Map shows<select id="qty">
+      <option value="bz">Bz, vertical field</option>
+      <option value="bmag">|B|, total field</option>
+      <option value="bxy">Lateral field (in the plane)</option>
+    </select></label>
+    <label>Plane above body top [mm]<input type="number" id="plane_gap" step="1"></label>
+    <label>Map half width [mm]<input type="number" id="map_half" step="10" min="20"></label>
+    <button type="button" class="main" id="run">Simulate</button>
+  </div>
+  <div class="status" id="status">Loading…</div>
+  <div class="canvasbox"><canvas id="map"></canvas></div>
+  <div class="bar" id="bar"></div>
+  <div class="ticks" id="ticks"></div>
+  <div class="readout" id="readout">Move over the map to read the field at a point.</div>
+</div>
+</div></main>
+
+<section><div class="wrap">
+  <h2>Field reaching each coil</h2>
+  <p class="status" id="atcoilsNote"></p>
+  <div class="scroll"><table id="atcoils"></table></div>
+  <div class="cards" id="cards"></div>
+</div></section>
+
+<section><div class="wrap">
+  <h2 id="secTitle">Vertical section</h2>
+  <div class="controls" style="margin-bottom:10px">
+    <label>Section<select id="section">
+      <option value="row">Row 2-3-4 (x-z)</option>
+      <option value="column">Column 5-3-1 (y-z)</option>
+    </select></label>
+  </div>
+  <div class="canvasbox"><canvas id="sec"></canvas></div>
+  <div class="bar" id="bar2" style="margin-top:8px"></div>
+  <div class="ticks" id="ticks2"></div>
+  <p class="status">Colour is |B| on a log scale; arrows show the field direction. Copper and iron are drawn over their own area, where the model is not evaluated. The dashed line is the map plane.</p>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Send or save the data</h2>
+  <p>This JSON is the full input. Edit it and press Load, or copy it into a file and run <code>python plus_field.py my_config.json</code> for the same results with matplotlib plots.</p>
+  <textarea id="cfgText" spellcheck="false"></textarea>
+  <div class="row" style="margin-top:8px">
+    <button type="button" class="main" id="loadCfg">Load</button>
+    <button type="button" id="copyCfg">Copy config</button>
+    <span class="status" id="cfgMsg"></span>
+  </div>
+  <details style="margin-top:16px">
+    <summary>Python script (plus_field.py)</summary>
+    <div class="row" style="margin-bottom:8px"><button type="button" id="copyPy">Copy code</button><span class="status" id="pyMsg"></span></div>
+    <pre id="pyCode">Loading…</pre>
+  </details>
+</div></section>
+
+<section><div class="wrap notes">
+  <h2>What the model does and does not cover</h2>
+  <ul>
+    <li>Each coil is a round winding from the bore to r_out, split into a grid of circular loops, each with the exact elliptic-integral loop field. The Python script checks that formula against numerical Biot-Savart and the browser matches the script to 7 digits.</li>
+    <li>r_out comes from the turn count: a square stack of wires of pitch wire + enamel filling the window (body height minus two flanges). The real winding outer diameter is still to be caliper-checked.</li>
+    <li>The iron cores are stacks of 1 mm discs, solved together so each core is magnetised by every coil and every other core, with saturation at 1.5 T. Treat iron results as plus or minus 25 % until an FEM check (Elmer or FEMM).</li>
+    <li>The bot magnet is not in this model, so the cores show no cogging here and no force is computed. Force is in process.py and core_study.py.</li>
+    <li>The coil body is drawn square but the winding is modelled round, as in the existing scripts. No steel plate or nearby metal is included.</li>
+    <li>Mutual inductance is the flux of one coil's field, cores included, through another coil's turns. Self-inductance shown is Wheeler's air-core estimate; the iron raises the real value.</li>
+  </ul>
+</div></section>
+
+<footer><div class="wrap">Same model and JSON keys as plus_field.py. Sample input: the 50 x 50 x 20 mm coil from the project brief with coil 3 at 2 A.</div></footer>
+
+<script src="model.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const M = window.PlusModel;
+const KEYS = ["body_w","body_h","flange","bore_d","wire_d","enamel","turns","pitch","core_d","core_len","core_mu_r","plane_gap","map_half"];
+const PRESETS = {
+  base: {body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,core:true,core_d:10,core_len:20,core_mu_r:1000},
+  small:{body_w:20,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:110,core:true,core_d:10,core_len:20,core_mu_r:1000},
+  tall: {body_w:20,body_h:55,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,core:true,core_d:10,core_len:55,core_mu_r:1000}
+};
+let cfg = Object.assign({}, M.DEFAULTS);
+try { const s = localStorage.getItem("plusfield.cfg"); if (s) cfg = Object.assign(cfg, JSON.parse(s)); } catch (e) {}
+
+function toForm() {
+  KEYS.forEach(k => $(k).value = cfg[k]);
+  cfg.currents.forEach((v, i) => $("i" + (i + 1)).value = v);
+  $("core").checked = !!cfg.core;
+  $("section").value = cfg.section;
+}
+function fromForm() {
+  KEYS.forEach(k => { const v = parseFloat($(k).value); if (isFinite(v)) cfg[k] = v; });
+  cfg.currents = [1,2,3,4,5].map(i => { const v = parseFloat($("i" + i).value); return isFinite(v) ? v : 0; });
+  cfg.core = $("core").checked;
+  cfg.section = $("section").value;
+}
+const fmt = (v, d = 2) => (Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0)) ? v.toExponential(2) : v.toFixed(d);
+
+// ---------- colour maps ----------
+const MAGMA = [[0,0,4],[40,11,84],[101,21,110],[159,42,99],[212,72,66],[245,125,21],[250,193,39],[252,253,191]];
+const DIV = [[5,48,97],[33,102,172],[103,169,207],[209,229,240],[247,247,247],[253,219,199],[239,138,98],[178,24,43],[103,0,31]];
+function ramp(stops, t) {
+  t = Math.max(0, Math.min(1, t)); const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = stops[i], b = stops[i + 1]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+const css = c => `rgb(${c.map(Math.round).join(",")})`;
+function gradient(stops) { return "linear-gradient(90deg," + stops.map(css).join(",") + ")"; }
+
+// ---------- state ----------
+let P = null, grid = null, secGrid = null, mut = null, lastGeomKey = "";
+
+function sizeCanvas(cv, ratio) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
+  const h = ratio ? w * ratio : cv.clientHeight;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  if (ratio) cv.style.height = h + "px";
+  return [cv.width, cv.height, dpr];
+}
+
+function computeMap() {
+  const n = 121, half = cfg.map_half * 1e-3, zp = P.z_top + cfg.plane_gap * 1e-3;
+  const bx = new Float64Array(n * n), by = new Float64Array(n * n), bz = new Float64Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = -half + 2 * half * i / (n - 1), y = half - 2 * half * j / (n - 1);
+    const b = P.field(x, y, zp); const k = j * n + i; bx[k] = b[0]; by[k] = b[1]; bz[k] = b[2];
+  }
+  grid = {n, half, zp, bx, by, bz};
+}
+
+function computeSection() {
+  const nx = 181, nz = 71, half = cfg.map_half * 1e-3;
+  const z0 = -0.5 * P.body_h - 0.010, z1 = P.z_top + 0.040, col = cfg.section === "column";
+  const bh = new Float64Array(nx * nz), bv = new Float64Array(nx * nz), hide = new Uint8Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const s = -half + 2 * half * i / (nx - 1), z = z1 - (z1 - z0) * j / (nz - 1), k = j * nx + i;
+    let h = false;
+    for (const c of [-P.pitch, 0, P.pitch]) {
+      const r = Math.abs(s - c);
+      if (r >= P.r_in - 1e-3 && r <= P.r_out + 1e-3 && Math.abs(z) <= 0.5 * P.win_h + 1e-3) h = true;
+      if (P.has_core && r <= P.core_r + 1e-3 && z >= P.core_z[0] - P.dz_core && z <= P.core_z[P.core_z.length - 1] + P.dz_core) h = true;
+    }
+    hide[k] = h ? 1 : 0;
+    if (h) continue;
+    const b = col ? P.field(0, s, z) : P.field(s, 0, z);
+    bh[k] = col ? b[1] : b[0]; bv[k] = b[2];
+  }
+  secGrid = {nx, nz, half, z0, z1, bh, bv, hide};
+}
+
+// ---------- drawing ----------
+function drawMap() {
+  const cv = $("map"), [W, H, dpr] = sizeCanvas(cv, 1), ctx = cv.getContext("2d");
+  const {n, bx, by, bz} = grid, qty = $("qty").value, val = new Float64Array(n * n);
+  for (let k = 0; k < n * n; k++) val[k] = qty === "bz" ? bz[k] : qty === "bmag" ? Math.hypot(bx[k], by[k], bz[k]) : Math.hypot(bx[k], by[k]);
+  let vmax = 0; for (const v of val) vmax = Math.max(vmax, Math.abs(v));
+  vmax = vmax || 1e-12;
+  const img = new ImageData(n, n);
+  const lin = vmax * 1e-3, logD = Math.log10(1 + vmax / lin), lo = vmax * 1e-4;
+  for (let k = 0; k < n * n; k++) {
+    let c;
+    if (qty === "bz") { const v = val[k], t = Math.sign(v) * Math.log10(1 + Math.abs(v) / lin) / logD; c = ramp(DIV, 0.5 + 0.5 * t); }
+    else c = ramp(MAGMA, Math.log10(Math.max(val[k], lo) / lo) / 4);
+    img.data.set([c[0], c[1], c[2], 255], 4 * k);
+  }
+  const off = document.createElement("canvas"); off.width = n; off.height = n; off.getContext("2d").putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, H);
+
+  const half = grid.half, sx = x => (x + half) / (2 * half) * W, sy = y => (half - y) / (2 * half) * H, sc = W / (2 * half);
+  ctx.lineWidth = 1.5 * dpr; ctx.font = `${600} ${13 * dpr}px Inter, sans-serif`; ctx.textAlign = "center";
+  P.centres.forEach(([x, y], i) => {
+    const bw = P.body_w * sc;
+    ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.strokeRect(sx(x) - bw / 2, sy(y) - bw / 2, bw, bw);
+    ctx.strokeStyle = "#c27a3a"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.r_out * sc, 0, 7); ctx.stroke();
+    if (P.has_core) { ctx.strokeStyle = "#555"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.core_r * sc, 0, 7); ctx.stroke(); }
+    const label = `${i + 1}: ${fmt(P.currents[i], 1)} A`;
+    const ty = sy(y) - bw / 2 - 6 * dpr;
+    ctx.fillStyle = "rgba(255,255,255,.85)"; const tw = ctx.measureText(label).width + 8 * dpr;
+    ctx.fillRect(sx(x) - tw / 2, ty - 14 * dpr, tw, 18 * dpr);
+    ctx.fillStyle = "#0b0b10"; ctx.fillText(label, sx(x), ty);
+  });
+  // in-plane direction arrows on a coarse grid
+  if (qty !== "bz") {
+    ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 1 * dpr;
+    const step = 8, L = W / n * step * 0.4;
+    for (let j = step / 2; j < n; j += step) for (let i = step / 2; i < n; i += step) {
+      const k = j * n + i, h = Math.hypot(bx[k], by[k]); if (!h) continue;
+      const ux = bx[k] / h, uy = -by[k] / h, cx = i / (n - 1) * W, cy = j / (n - 1) * H;
+      arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 3 * dpr);
+    }
+  }
+  $("bar").style.background = qty === "bz" ? gradient(DIV) : gradient(MAGMA);
+  $("ticks").innerHTML = qty === "bz"
+    ? [-vmax, -vmax / 30, -lin, 0, lin, vmax / 30, vmax].map(v => `<span>${fmt(v * 1e3, 3)}</span>`).join("") + ""
+    : [lo, lo * 10, lo * 100, lo * 1000, vmax].map(v => `<span>${fmt(v * 1e3, 3)}</span>`).join("");
+  $("ticks").title = "mT";
+  const what = {bz: "Bz [mT], symmetric log scale: blue is down, red is up", bmag: "|B| [mT], log scale", bxy: "lateral field [mT], log scale, arrows show direction"}[qty];
+  $("status").textContent = `${what}. Plane ${fmt(cfg.plane_gap, 1)} mm above the body top.`;
+}
+
+function arrow(ctx, x0, y0, x1, y1, hs) {
+  const a = Math.atan2(y1 - y0, x1 - x0);
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+  ctx.lineTo(x1 - hs * Math.cos(a - 0.5), y1 - hs * Math.sin(a - 0.5));
+  ctx.moveTo(x1, y1); ctx.lineTo(x1 - hs * Math.cos(a + 0.5), y1 - hs * Math.sin(a + 0.5)); ctx.stroke();
+}
+
+function drawSection() {
+  const g = secGrid, ratio = Math.max(0.28, (g.z1 - g.z0) / (2 * g.half));
+  const cv = $("sec"), [W, H, dpr] = sizeCanvas(cv, ratio), ctx = cv.getContext("2d");
+  const N = g.nx * g.nz, mag = new Float64Array(N); let vmax = 0;
+  for (let k = 0; k < N; k++) if (!g.hide[k]) { mag[k] = Math.hypot(g.bh[k], g.bv[k]); }
+  const sorted = Array.from(mag).filter(v => v > 0).sort((a, b) => a - b); vmax = sorted[Math.floor(sorted.length * 0.99)] || 1e-12;
+  const lo = vmax * 1e-4, img = new ImageData(g.nx, g.nz);
+  for (let k = 0; k < N; k++) {
+    const c = g.hide[k] ? [40, 40, 40] : ramp(MAGMA, Math.log10(Math.max(mag[k], lo) / lo) / 4);
+    img.data.set([c[0], c[1], c[2], 255], 4 * k);
+  }
+  const off = document.createElement("canvas"); off.width = g.nx; off.height = g.nz; off.getContext("2d").putImageData(img, 0, 0);
+  ctx.drawImage(off, 0, 0, W, H);
+  const sx = s => (s + g.half) / (2 * g.half) * W, sz = z => (g.z1 - z) / (g.z1 - g.z0) * H;
+  const names = cfg.section === "column" ? ["5", "3", "1"] : ["2", "3", "4"];
+  ctx.lineWidth = 1 * dpr; ctx.font = `600 ${12 * dpr}px Inter, sans-serif`; ctx.textAlign = "center";
+  [-P.pitch, 0, P.pitch].forEach((c, k) => {
+    for (const s of [-1, 1]) {
+      const xa = s > 0 ? c + P.r_in : c - P.r_out;
+      ctx.fillStyle = "#c27a3a"; ctx.fillRect(sx(xa), sz(0.5 * P.win_h), sx(xa + P.r_out - P.r_in) - sx(xa), sz(-0.5 * P.win_h) - sz(0.5 * P.win_h));
+    }
+    if (P.has_core) {
+      const zt = P.core_z[P.core_z.length - 1] + P.dz_core / 2, zb = P.core_z[0] - P.dz_core / 2;
+      ctx.fillStyle = "#8a8f96"; ctx.fillRect(sx(c - P.core_r), sz(zt), sx(c + P.core_r) - sx(c - P.core_r), sz(zb) - sz(zt));
+    }
+    ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.strokeRect(sx(c - P.body_w / 2), sz(P.z_top), sx(c + P.body_w / 2) - sx(c - P.body_w / 2), sz(-P.z_top) - sz(P.z_top));
+    ctx.fillStyle = "#fff"; ctx.fillText(`coil ${names[k]}`, sx(c), sz(P.z_top) - 6 * dpr);
+  });
+  ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.strokeStyle = "#5ff0b4"; ctx.beginPath(); ctx.moveTo(0, sz(grid.zp)); ctx.lineTo(W, sz(grid.zp)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1 * dpr;
+  const st = 6, L = W / g.nx * st * 0.42;
+  for (let j = 3; j < g.nz; j += st) for (let i = 3; i < g.nx; i += st) {
+    const k = j * g.nx + i; if (g.hide[k]) continue; const m = Math.hypot(g.bh[k], g.bv[k]); if (!m) continue;
+    const ux = g.bh[k] / m, uy = -g.bv[k] / m, cx = i / (g.nx - 1) * W, cy = j / (g.nz - 1) * H;
+    arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 3 * dpr);
+  }
+  $("bar2").style.background = gradient(MAGMA);
+  $("ticks2").innerHTML = [lo, lo * 10, lo * 100, lo * 1000, vmax].map(v => `<span>${fmt(v * 1e3, 3)} mT</span>`).join("");
+  $("secTitle").textContent = cfg.section === "column" ? "Vertical section through coils 5-3-1" : "Vertical section through coils 2-3-4";
+}
+
+function drawTables() {
+  const zp = grid.zp, rows = P.centres.map(([x, y], i) => {
+    const bp = P.field(x, y, zp)[2], bt = P.field(x, y, P.z_top)[2];
+    const core = P.m_core ? Math.max(...P.m_core[i].map(Math.abs)) * M.MU0 : 0;
+    return {i, I: P.currents[i], pw: P.currents[i] ** 2 * P.r20, bp, bt, core};
+  });
+  const maxB = Math.max(...rows.map(r => Math.abs(r.bp))) || 1;
+  $("atcoils").innerHTML = `<thead><tr><th>Coil</th><th>Current [A]</th><th>Power [W]</th><th>Bz on plane [mT]</th><th>Share of strongest</th><th>Bz at body top [mT]</th>${P.has_core ? "<th>Peak core B [T]</th>" : ""}</tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${r.i + 1}</td><td>${fmt(r.I, 2)}</td><td>${fmt(r.pw, 2)}</td><td>${fmt(r.bp * 1e3, 3)}</td>
+      <td><div class="barcell"><span class="b" style="width:${Math.max(1, 60 * Math.abs(r.bp) / maxB)}px"></span>${(100 * Math.abs(r.bp) / maxB).toFixed(Math.abs(r.bp) / maxB < 0.1 ? 2 : 0)} %</div></td>
+      <td>${fmt(r.bt * 1e3, 3)}</td>${P.has_core ? `<td>${r.core.toFixed(3)}${r.core > 1.3 ? " (near saturation)" : ""}</td>` : ""}</tr>`).join("") + "</tbody>";
+  $("atcoilsNote").textContent = "Values at the centre of each coil, from all five coils and cores together, for the currents you entered.";
+
+  // coupling per 1 A in coil 3
+  const one = [0, 0, 1, 0, 0], mc1 = P.solveCores(one);
+  const own = P.field(0, 0, zp, one, mc1)[2], nb = P.field(P.pitch, 0, zp, one, mc1)[2];
+  const cards = [
+    ["Field at a neighbour", `${fmt(nb * 1e3, 4)} mT`, `per 1 A in coil 3, at the centre of coil 4 on the plane (${(100 * Math.abs(nb / own)).toFixed(2)} % of coil 3's own ${fmt(own * 1e3, 2)} mT)`],
+    ["Mutual inductance, neighbours", `${fmt(mut.neighbour * 1e6, 2)} µH`, `centre to arm, ${fmt(cfg.pitch, 0)} mm apart. Coupling k about ${Math.abs(mut.neighbour / P.l_wheeler).toFixed(4)} of the air-core L`],
+    ["Mutual inductance, corner arms", `${fmt(mut.corner * 1e6, 2)} µH`, `for example coil 1 to 2, ${fmt(cfg.pitch * Math.SQRT2, 0)} mm apart`],
+    ["Mutual inductance, opposite arms", `${fmt(mut.opposite * 1e6, 2)} µH`, `coil 2 to 4, ${fmt(2 * cfg.pitch, 0)} mm apart`],
+    ["Induced voltage in a neighbour", `${fmt(Math.abs(mut.neighbour) * 1000 * 1e3, 2)} mV`, "when coil 3 changes by 1 A in 1 ms (V = M di/dt)"]
+  ];
+  $("cards").innerHTML = cards.map(c => `<div class="card"><div class="sub">${c[0]}</div><div class="big">${c[1]}</div><div class="sub">${c[2]}</div></div>`).join("");
+}
+
+function drawDerived() {
+  const tau = P.l_wheeler / P.r20;
+  const lines = [
+    ["Winding outer dia", `${fmt(2 * P.r_out * 1e3, 1)} mm`],
+    ["Winding window height", `${fmt(P.win_h * 1e3, 1)} mm`],
+    ["Wire length", `${fmt(P.wire_len, 1)} m`],
+    ["Copper mass", `${fmt(P.m_cu * 1e3, 0)} g`],
+    ["Resistance at 20 C", `${fmt(P.r20, 3)} Ω`],
+    ["Inductance (air, Wheeler)", `${fmt(P.l_wheeler * 1e3, 3)} mH`],
+    ["Time constant L/R", `${fmt(tau * 1e3, 2)} ms`],
+    ["Power at 1 A", `${fmt(P.r20, 2)} W`]
+  ];
+  let html = lines.map(l => `<div><span>${l[0]}</span><b>${l[1]}</b></div>`).join("");
+  if (!P.fits) html += `<p class="warn" style="margin:8px 0 0">These turns need a ${fmt(2 * P.r_out * 1e3, 1)} mm winding, wider than the ${fmt(cfg.body_w, 0)} mm body. Raise the body height or width, or use thinner wire.</p>`;
+  if (P.has_core && cfg.core_d > cfg.bore_d) html += `<p class="warn" style="margin:8px 0 0">The core is wider than the bore.</p>`;
+  if (P.has_core && cfg.core_len > cfg.body_h) html += `<p class="warn" style="margin:8px 0 0">Core length is capped at the body height.</p>`;
+  $("derived").innerHTML = html;
+}
+
+function cfgJSON() {
+  const out = {}; Object.keys(M.DEFAULTS).forEach(k => out[k] = cfg[k]); return JSON.stringify(out, null, 1);
+}
+
+let busy = false, pending = false;
+function run() {
+  if (busy) { pending = true; return; }
+  fromForm();
+  try { localStorage.setItem("plusfield.cfg", JSON.stringify(cfg)); } catch (e) {}
+  $("cfgText").value = cfgJSON();
+  $("status").textContent = "Computing…";
+  busy = true;
+  setTimeout(() => {
+    try {
+      P = new M.Platform(cfg);
+      const geomKey = JSON.stringify([cfg.body_w, cfg.body_h, cfg.flange, cfg.bore_d, cfg.wire_d, cfg.enamel, cfg.turns, cfg.pitch, cfg.core, cfg.core_d, cfg.core_len, cfg.core_mu_r]);
+      if (geomKey !== lastGeomKey) { mut = P.mutuals(); lastGeomKey = geomKey; }
+      computeMap(); computeSection();
+      drawDerived(); drawMap(); drawSection(); drawTables();
+    } catch (e) {
+      $("status").textContent = "Could not compute: " + e.message;
+    }
+    busy = false;
+    if (pending) { pending = false; run(); }
+  }, 20);
+}
+
+let timer = null;
+const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 350); };
+document.querySelectorAll("aside input, #plane_gap, #map_half").forEach(el => el.addEventListener("input", schedule));
+$("core").addEventListener("change", schedule);
+$("section").addEventListener("change", () => { fromForm(); computeSection(); drawSection(); });
+$("qty").addEventListener("change", () => grid && drawMap());
+$("run").addEventListener("click", run);
+document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
+  Object.assign(cfg, PRESETS[b.dataset.preset]); toForm(); run();
+}));
+
+$("map").addEventListener("mousemove", ev => {
+  if (!grid) return;
+  const r = ev.currentTarget.getBoundingClientRect(), half = grid.half;
+  const x = -half + 2 * half * (ev.clientX - r.left) / r.width, y = half - 2 * half * (ev.clientY - r.top) / r.height;
+  const b = P.field(x, y, grid.zp);
+  $("readout").textContent = `x ${fmt(x * 1e3, 1)} mm, y ${fmt(y * 1e3, 1)} mm: Bx ${fmt(b[0] * 1e3, 3)}, By ${fmt(b[1] * 1e3, 3)}, Bz ${fmt(b[2] * 1e3, 3)}, |B| ${fmt(Math.hypot(...b) * 1e3, 3)} mT`;
+});
+
+$("loadCfg").addEventListener("click", () => {
+  try {
+    const c = JSON.parse($("cfgText").value);
+    if (c.currents && (!Array.isArray(c.currents) || c.currents.length !== 5)) throw new Error("currents needs 5 values");
+    cfg = Object.assign({}, M.DEFAULTS, c); toForm(); run(); $("cfgMsg").textContent = "Loaded.";
+  } catch (e) { $("cfgMsg").textContent = "Not loaded: " + e.message; }
+});
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); $(msg).textContent = "Copied."; }
+  catch (e) { $(msg).textContent = "Copy was blocked here; select the text and copy it by hand."; }
+}
+$("copyCfg").addEventListener("click", () => copy($("cfgText").value, "cfgMsg"));
+$("copyPy").addEventListener("click", () => copy($("pyCode").textContent, "pyMsg"));
+fetch("plus_field.py.txt").then(r => r.ok ? r.text() : Promise.reject(r.status)).then(t => $("pyCode").textContent = t)
+  .catch(() => $("pyCode").textContent = "The script could not be loaded here. It is saved in the project files as plus_field/plus_field.py.");
+
+let resizeTimer = null;
+new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (grid) { drawMap(); drawSection(); } }, 150); }).observe(document.body);
+
+toForm(); run();
+}
+</script>
+</body>
+</html>
