@@ -18,6 +18,12 @@ Model (same physics as process.py / core_study.py, extended to 5 coils and a mag
     against magpylib when it is installed). The force on the bot is the sum over a cloud of small dipoles in
     each block of grad(m . B), with B from the coils and the cores (which carries the cogging, since the cores
     are magnetised by the magnets too). Torque is not computed.
+  * Optional steel plate under the coils (default 0.5 mm, mu_r 500): image method. Every source (coil loops, core
+    discs, magnet blocks) gets a mirror image below the plate's top face, scaled by the reflection coefficient of a thin
+    permeable sheet, R = (mu^2-1) sinh(kt) / ((mu^2+1) sinh(kt) + 2 mu cosh(kt)), taken at k = 1 / r_out. The plate is
+    infinite and linear; the script estimates the flux density in it near each coil and warns when it would saturate.
+  * Motion: from the path forces, the bot (moved mass, rolling friction on weight + magnetic down pull) is integrated
+    in time from rest at the start coil, to show whether and how fast it reaches the end coil.
   * Path study: the bot moves along the line 1-3-5 (array along y) or 2-3-4 (array along x). At each
     position every coil whose current would help is switched on at the drive current with the polarity that
     pushes the bot forward; the force is then solved again with all of them on (so core saturation counts).
@@ -76,6 +82,16 @@ DEFAULTS = {
     "drive_current": 3.0,  # current used for the path study [A]
     "path_step": 4.0,      # path study step [mm]
     "mag_cells": [4, 4, 2],  # dipoles per block along, across, through (force accuracy vs speed)
+    # --- steel plate under the coils ---
+    "plate": True,         # steel plate under the coil bodies
+    "plate_t": 0.5,        # plate thickness [mm]
+    "plate_mu_r": 500.0,   # relative permeability of the plate (mild steel sheet roughly 200-2000)
+    "plate_gap": 0.0,      # gap between the coil body bottom and the plate top [mm]
+    "plate_saturation": True,  # cut the plate's image strength where the thin plate would saturate
+    "plate_bsat": 1.5,     # plate saturation flux density [T]
+    # --- motion ---
+    "moved_mass": 2.0,     # bot + payload [kg]
+    "mu_roll": 0.05,       # rolling friction coefficient
 }
 
 PATTERNS = {               # directions from the start of the array (the end toward coil 1, or coil 2) onward
@@ -213,6 +229,14 @@ class Platform:
         self.r20 = RHO_CU * self.wire_len / a_cu
         self.l_wheeler = self._wheeler()
 
+        # steel plate: mirror plane at its top face, image strength R
+        self.has_plate = bool(c["plate"])
+        self.z_plate = -0.5 * self.body_h - c["plate_gap"] * mm
+        self.plate_R = self.plate_R_lin = 0.0
+        if self.has_plate:
+            mu, t, k = c["plate_mu_r"], c["plate_t"] * mm, 1.0 / max(self.r_out, 1e-4)
+            self.plate_R_lin = (mu ** 2 - 1) * np.sinh(k * t) / ((mu ** 2 + 1) * np.sinh(k * t) + 2 * mu * np.cosh(k * t))
+
         nr, nz = int(c["n_r"]), int(c["n_z"])
         dr, dz = (self.r_out - self.r_in) / nr, self.win_h / nz
         rr = self.r_in + dr * (np.arange(nr) + 0.5)
@@ -231,12 +255,20 @@ class Platform:
             self.core_z = self.z_top - L + self.dz_core * (np.arange(nd) + 0.5)
             self.chi = c["core_mu_r"] - 1.0
             self._core_matrix()
-            # coil field on every core disc per 1 A in each coil (fixed geometry)
-            self.bc_unit = np.zeros((5, 5 * nd))
+            # coil field on every core disc per 1 A in each coil: real coils, and their plate images per unit R
+            self.bc_real, self.bc_img = np.zeros((5, 5 * nd)), np.zeros((5, 5 * nd))
             for cc in range(5):
                 xs, ys = np.full(nd, self.centres[cc, 0]), np.full(nd, self.centres[cc, 1])
                 for j in range(5):
-                    self.bc_unit[j, cc * nd:(cc + 1) * nd] = self.coil_field(j, xs, ys, self.core_z, 1.0)[2]
+                    self.plate_R = 0.0
+                    self.bc_real[j, cc * nd:(cc + 1) * nd] = self.coil_field(j, xs, ys, self.core_z, 1.0)[2]
+                    if self.has_plate:
+                        self.plate_R = 1.0
+                        self.bc_img[j, cc * nd:(cc + 1) * nd] = self.coil_field(j, xs, ys, self.core_z, 1.0)[2] - self.bc_real[j, cc * nd:(cc + 1) * nd]
+        self._set_plate_R(self.plate_R_lin)
+        self.plate_sat_note = ""
+        if self.has_plate and c["plate_saturation"]:
+            self._saturate_plate()
 
         # bot
         self.has_bot = bool(c["bot"])
@@ -263,6 +295,9 @@ class Platform:
         i_loop = current * self.turns_per_loop
         for a, zl in zip(self.loop_r, self.loop_z):
             br, bzz = loop_b(rho, z - zl, a, i_loop)
+            if self.has_plate:          # image loop below the plate face, same current sense
+                br2, bz2 = loop_b(rho, z - (2 * self.z_plate - zl), a, self.plate_R * i_loop)
+                br, bzz = br + br2, bzz + bz2
             bx += br * cos_t; by += br * sin_t; bz += bzz
         return bx, by, bz
 
@@ -274,20 +309,51 @@ class Platform:
         cos_t = np.where(rho > 1e-12, dx / np.maximum(rho, 1e-12), 0)
         sin_t = np.where(rho > 1e-12, dy / np.maximum(rho, 1e-12), 0)
         br, bz = loop_b(rho, z - self.core_z[l], self.core_r, mag * self.dz_core)
+        if self.has_plate:
+            br2, bz2 = loop_b(rho, z - (2 * self.z_plate - self.core_z[l]), self.core_r, self.plate_R * mag * self.dz_core)
+            br, bz = br + br2, bz + bz2
         return br * cos_t, br * sin_t, bz
 
     def _core_matrix(self):
         """G[(c,k),(m,l)] = Bz at disc k on core c's axis from disc l of core m carrying M = 1 A/m."""
         nd = self.core_z.size
-        G = np.zeros((5 * nd, 5 * nd))
+        G, Gi = np.zeros((5 * nd, 5 * nd)), np.zeros((5 * nd, 5 * nd))
         for c in range(5):
             for m in range(5):
                 d = np.hypot(*(self.centres[c] - self.centres[m]))
                 for k in range(nd):
-                    _, bz = loop_b(d, self.core_z[k] - self.core_z, self.core_r, self.dz_core)
-                    G[c * nd + k, m * nd:(m + 1) * nd] = bz
-        self.G = G
-        self.A_lin = np.diag(np.full(5 * nd, 1 + self.chi)) - self.chi * G / MU0
+                    G[c * nd + k, m * nd:(m + 1) * nd] = loop_b(d, self.core_z[k] - self.core_z, self.core_r, self.dz_core)[1]
+                    if self.has_plate:
+                        Gi[c * nd + k, m * nd:(m + 1) * nd] = loop_b(d, self.core_z[k] - (2 * self.z_plate - self.core_z), self.core_r, self.dz_core)[1]
+        self.G_real, self.G_img = G, Gi
+
+    def _set_plate_R(self, R):
+        """Image strength of the plate; rebuilds the core matrices that depend on it."""
+        self.plate_R = R if self.has_plate else 0.0
+        if self.has_core:
+            self.G = self.G_real + self.plate_R * self.G_img
+            self.A_lin = np.diag(np.full(self.G.shape[0], 1 + self.chi)) - self.chi * self.G / MU0
+            self.bc_unit = self.bc_real + self.plate_R * self.bc_img
+
+    def _saturate_plate(self):
+        """A thin plate saturates near the cores. Reduce the image strength until the estimated plate flux density
+        at the reference current (the drive current, or the largest entered current, in one coil) is at most plate_bsat.
+        One R is then used for every state of this run: a conservative, first-order correction."""
+        c = self.cfg
+        i_ref = max(abs(c["drive_current"]) if c["bot"] else 0.0, float(np.max(np.abs(self.currents))), 1e-6)
+        cur = np.zeros(5); cur[2] = i_ref
+        r = self.plate_R_lin
+        for _ in range(12):
+            self._set_plate_R(r)
+            b = self.plate_flux_density(cur, self.solve_cores(cur))[2]
+            target = self.plate_R_lin * min(1.0, c["plate_bsat"] / max(b, 1e-12)) if b > c["plate_bsat"] else self.plate_R_lin
+            if b <= c["plate_bsat"] * 1.01 and r >= target - 1e-3:
+                break
+            r = 0.5 * r + 0.5 * min(target, r * c["plate_bsat"] / b)
+        self._set_plate_R(r)
+        self.plate_b_ref, self.plate_i_ref = b, i_ref
+        if r < self.plate_R_lin - 1e-3:
+            self.plate_sat_note = (f"plate saturates at {i_ref:.1f} A: image strength cut from {self.plate_R_lin:.2f} to {r:.2f}")
 
     def solve_cores(self, currents, bot_pos=None, b_mag_axis=None):
         """Magnetisation [A/m] of every core disc (shape 5 x n_disc), all cores solved together."""
@@ -342,13 +408,18 @@ class Platform:
         self.cell_v = 8 * np.prod(self.mag_half) / self.cloud.shape[0]
         self.bot_mass_kg = 4900.0 * 8 * np.prod(self.mag_half) * n   # ferrite ~4.9 g/cm3
 
-    def magnet_field(self, x, y, z, bot_pos):
+    def magnet_field(self, x, y, z, bot_pos, real=True, image=True):
+        """Field of the bot blocks (real=True) and of their images in the plate (image=True)."""
         x, y, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), np.asarray(z, float))
         bx = np.zeros(x.shape); by = np.zeros_like(bx); bz = np.zeros_like(bx)
         for off, j in zip(self.mag_off, self.mag_j):
-            centre = (bot_pos[0] + off[0], bot_pos[1] + off[1], off[2])
-            u, v, w = cuboid_b(x, y, z, centre, self.mag_half, j)
-            bx += u; by += v; bz += w
+            if real:
+                u, v, w = cuboid_b(x, y, z, (bot_pos[0] + off[0], bot_pos[1] + off[1], off[2]), self.mag_half, j)
+                bx += u; by += v; bz += w
+            if image and self.has_plate:  # mirror image: z mirrored, horizontal magnetisation reversed
+                ji = self.plate_R * np.array([-j[0], -j[1], j[2]])
+                u, v, w = cuboid_b(x, y, z, (bot_pos[0] + off[0], bot_pos[1] + off[1], 2 * self.z_plate - off[2]), self.mag_half, ji)
+                bx += u; by += v; bz += w
         return bx, by, bz
 
     def magnet_axis_field(self, bot_pos):
@@ -388,18 +459,19 @@ class Platform:
             return f
 
         f_coil = np.array([force_from(lambda x, y, z, j=j: self.coil_field(j, x, y, z, 1.0)) for j in range(5)])
+        f_img = force_from(lambda x, y, z: self.magnet_field(x, y, z, bot_pos, real=False)) if self.has_plate else np.zeros(3)
         f_disc, b_axis = None, None
         if self.has_core:
             nd = self.core_z.size
             f_disc = np.array([force_from(lambda x, y, z, m=m, l=l: self.disc_field(m, l, x, y, z, 1.0))
                                for m in range(5) for l in range(nd)])
             b_axis = self.magnet_axis_field(bot_pos)
-        return {"f_coil": f_coil, "f_disc": f_disc, "b_axis": b_axis}
+        return {"f_coil": f_coil, "f_disc": f_disc, "b_axis": b_axis, "f_img": f_img}
 
     def bot_force(self, unit, currents):
         """(force [N] (3), core magnetisation) for coil currents, from bot_unit_data()."""
         currents = np.asarray(currents, float)
-        f = currents @ unit["f_coil"]
+        f = currents @ unit["f_coil"] + unit["f_img"]
         mc = None
         if self.has_core:
             mc = self.solve_cores(currents, b_mag_axis=unit["b_axis"])
@@ -436,6 +508,50 @@ class Platform:
             cur1 = np.zeros(5); cur1[j_best] = np.sign(gains[j_best]) * i_drive
             res["f_fwd_best1"].append(np.dot(self.bot_force(u, cur1)[0][:2], fwd))
         return {k: np.array(v) for k, v in res.items()}
+
+    def plate_flux_density(self, currents=None, m_core=None, bot_pos=None, n_rho=8, n_phi=12):
+        """Estimated flux density [T] in the plate around each coil: the flux entering the plate inside radius r
+        spreads out radially through the plate cross-section 2 pi r t. Checked at the core edge and at r_out;
+        the larger value is returned. Above about 1.5 T the plate saturates and the image model overstates it."""
+        if not self.has_plate:
+            return np.zeros(5)
+        currents = self.currents if currents is None else currents
+        z = self.z_plate + 1e-4
+        t = self.cfg["plate_t"] * 1e-3
+        ph = (np.arange(n_phi) + 0.5) * 2 * np.pi / n_phi
+        radii = [self.core_r, self.r_out] if self.has_core else [self.r_in, self.r_out]
+        out = np.zeros(5)
+        for i in range(5):
+            flux, r_prev, best = 0.0, 0.0, 0.0
+            for rad in radii:
+                rr = r_prev + (rad - r_prev) * (np.arange(n_rho) + 0.5) / n_rho
+                R, PH = np.meshgrid(rr, ph, indexing="ij")
+                bz = self.field(self.centres[i, 0] + R * np.cos(PH), self.centres[i, 1] + R * np.sin(PH), np.full_like(R, z),
+                                currents, m_core, bot_pos)[2]
+                flux += np.sum(bz * R) * ((rad - r_prev) / n_rho) * (2 * np.pi / n_phi)
+                best = max(best, abs(flux) / (2 * np.pi * rad * t))
+                r_prev = rad
+            out[i] = best
+        return out
+
+    def motion(self, path, dt=1e-3, t_max=10.0):
+        """Bot released at rest at the start coil, pushed by the path force with all helpful coils on.
+        m a = F_fwd - mu (m g + F_down) while moving; it stays put while |F_fwd| is below the friction limit."""
+        m, mu, g = self.cfg["moved_mass"], self.cfg["mu_roll"], 9.81
+        s_end = path["s"][-1]
+        t, s, v, ts, ss, vs = 0.0, 0.0, 0.0, [0.0], [0.0], [0.0]
+        stalled = False
+        while t < t_max and s < s_end:
+            f = np.interp(s, path["s"], path["f_fwd"])
+            fric = mu * max(m * g + np.interp(s, path["s"], path["f_down"]), 0.0)
+            if v <= 1e-9 and f <= fric:
+                stalled = True
+                break
+            a = (f - fric * np.sign(v if v > 1e-9 else 1.0)) / m
+            v = max(v + a * dt, 0.0)
+            s += v * dt; t += dt
+            ts.append(t); ss.append(min(s, s_end)); vs.append(v)
+        return {"t": np.array(ts), "s": np.array(ss), "v": np.array(vs), "stalled": stalled, "reached": s >= s_end}
 
     def field(self, x, y, z, currents=None, m_core=None, bot_pos=None):
         """Total (Bx, By, Bz) [T] at points from coils, cores and (if bot_pos) the bot magnets."""
@@ -492,6 +608,9 @@ def main():
               "these turns do not fit. Raise body_h or body_w, or use thinner wire.")
     if p.has_core:
         print(f"  core {c['core_d']:.1f} x {min(c['core_len'], c['body_h']):.1f} mm, mu_r {c['core_mu_r']:.0f}, top flush with the body top")
+    if p.has_plate:
+        print(f"  steel plate {c['plate_t']:.2f} mm, mu_r {c['plate_mu_r']:.0f}, {c['plate_gap']:.1f} mm under the coil bodies: "
+              f"image strength R = {p.plate_R:.3f} (linear {p.plate_R_lin:.3f}; 1 = ideal iron)" + (f"; {p.plate_sat_note}" if p.plate_sat_note else ""))
     bot = p.bot_pos
     if p.has_bot:
         print(f"Bot: {c['mag_n']} blocks {c['mag_len']:.0f} x {c['mag_wid']:.0f} x {c['mag_thk']:.0f} mm, Br {c['mag_br']:.2f} T, "
@@ -546,6 +665,17 @@ def main():
         print(f"  share of the path at or above the 1.98 N rolling target: {np.mean(path['f_fwd'] >= 1.98)*100:.0f} %; "
               f"above zero: {np.mean(path['f_fwd'] > 0)*100:.0f} %")
         print(f"  power: {path['power'].min():.1f} to {path['power'].max():.1f} W")
+        mo = p.motion(path)
+        if mo["reached"]:
+            print(f"  motion ({c['moved_mass']:.1f} kg, rolling {c['mu_roll']:.2f}): reaches the end coil in {mo['t'][-1]:.2f} s, "
+                  f"top speed {mo['v'].max():.2f} m/s")
+        else:
+            print(f"  motion ({c['moved_mass']:.1f} kg, rolling {c['mu_roll']:.2f}): stalls at {mo['s'][-1]*1e3:.0f} mm "
+                  f"after {mo['t'][-1]:.2f} s")
+    if p.has_plate:
+        bp = p.plate_flux_density(m_core=m_core, bot_pos=bot)
+        print(f"Plate flux density near each coil (estimate, currents above): {np.round(bp, 2)} T"
+              + ("  WARNING: above about 1.5 T the plate saturates and the image model overstates its effect" if bp.max() > 1.5 else ""))
 
     h = c["map_half"] * 1e-3
     g = np.linspace(-h, h, int(c["map_n"]))
@@ -621,6 +751,8 @@ def plot(p, c, X, Y, bx, by, bz, SX, SZ, s_h, sbz, bz_plane, z_plane, bot):
         if p.has_core:
             hide |= (rr <= p.core_r + 1e-3) & (SZ >= p.core_z[0] - p.dz_core) & (SZ <= p.core_z[-1] + p.dz_core)
     col = c["section"] == "column"
+    if p.has_plate:                 # the image model is only valid above the plate
+        hide |= SZ < p.z_plate
     if bot is not None:
         hide |= p.inside_magnet(np.zeros_like(SX) if col else SX, SX if col else np.zeros_like(SX), SZ, bot)
     smag = np.where(hide, np.nan, smag)
@@ -648,6 +780,9 @@ def plot(p, c, X, Y, bx, by, bz, SX, SZ, s_h, sbz, bz_plane, z_plane, bot):
             ax[1, 0].annotate("", xy=((s0 + 0.6 * hw * d[0]) * 1e3, (off[2] + 0.6 * p.mag_half[2] * d[1]) * 1e3),
                               xytext=((s0 - 0.6 * hw * d[0]) * 1e3, (off[2] - 0.6 * p.mag_half[2] * d[1]) * 1e3),
                               arrowprops=dict(arrowstyle="->", color="w", lw=1.5))
+    if p.has_plate:
+        ax[1, 0].axhspan((p.z_plate - max(c["plate_t"] * 1e-3, 0.8e-3)) * 1e3, p.z_plate * 1e3, color="#9aa4ad")
+        ax[1, 0].text(-c["map_half"] * 0.98, p.z_plate * 1e3 - 2, f"steel plate {c['plate_t']:.1f} mm (drawn thicker)", color="w", fontsize=8, va="top")
     ax[1, 0].axhline(z_plane * 1e3, color="cyan", ls="--", lw=0.8)
     ax[1, 0].set_title("Vertical section through " + "-".join(names))
     ax[1, 0].set_xlabel("y [mm]" if col else "x [mm]"); ax[1, 0].set_ylabel("z [mm] (0 = winding mid-plane)")

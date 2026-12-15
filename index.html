@@ -154,6 +154,19 @@ footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
     </div>
   </fieldset>
 
+  <fieldset>
+    <legend>Steel plate under the coils</legend>
+    <label class="check"><input type="checkbox" id="plate"> Steel plate in the simulation</label>
+    <div class="grid2">
+      <label>Thickness [mm]<input type="number" id="plate_t" step="0.1" min="0.05"></label>
+      <label>Relative permeability<input type="number" id="plate_mu_r" step="50" min="1"></label>
+      <label>Gap below coils [mm]<input type="number" id="plate_gap" step="0.5" min="0"></label>
+      <label>Saturation [T]<input type="number" id="plate_bsat" step="0.1" min="0.1"></label>
+      <label class="check full"><input type="checkbox" id="plate_saturation"> Reduce the plate's effect where it saturates</label>
+    </div>
+    <p class="status" id="plateNote" style="margin:6px 0 0"></p>
+  </fieldset>
+
   <div class="derived" id="derived"></div>
 
   <fieldset>
@@ -193,11 +206,17 @@ footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
   <div class="controls" style="margin-bottom:10px">
     <label>Drive current per coil [A]<input type="number" id="drive_current" step="0.5" min="0"></label>
     <label>Step [mm]<input type="number" id="path_step" step="1" min="1"></label>
+    <label>Moved mass [kg]<input type="number" id="moved_mass" step="0.1" min="0.05"></label>
+    <label>Rolling friction<input type="number" id="mu_roll" step="0.01" min="0"></label>
+    <label>Playback<select id="speed"><option value="1">Real time</option><option value="0.25" selected>4x slower</option><option value="0.1">10x slower</option></select></label>
     <button type="button" class="main" id="runPath">Run path study</button>
+    <button type="button" id="replay">Play motion again</button>
+    <button type="button" id="stopAnim">Stop</button>
     <div><div class="progress"><span id="prog"></span></div><div class="status" id="pathStatus"></div></div>
   </div>
+  <p class="readout" id="motionStatus"></p>
   <canvas id="pathChart" class="chart"></canvas>
-  <p class="readout" id="pathReadout">At each position, every coil that helps is switched on at the drive current with the polarity that pushes the bot forward. Click the chart to move the bot there.</p>
+  <p class="readout" id="pathReadout">At each position, every coil that helps is switched on at the drive current with the polarity that pushes the bot forward. When the study ends, the bot is released at rest at the start coil and moves under that push, against rolling friction on its weight plus the magnetic down pull. The map above follows it. Click the chart to move the bot there.</p>
   <canvas id="downChart" class="chart"></canvas>
   <div class="cards" id="pathCards"></div>
 </div></section>
@@ -276,7 +295,9 @@ footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
     <li>Magnet blocks use the exact closed-form field of a uniformly magnetised block (checked against magpylib). Ferrite is taken as Br 0.39 T (grade Y30 is about 0.38 to 0.40 T); use your supplier's value.</li>
     <li>Force on the bot is the sum of grad(m·B) over small dipoles filling each block, with B from the coils and the cores. Torque (pitch and yaw) is not computed.</li>
     <li>The iron cores are stacks of 1 mm discs, all solved together and magnetised by the coils, the other cores and the magnets, with saturation at 1.5 T. Only the axial field magnetises them. Treat iron results as plus or minus 25 % until an FEM check.</li>
-    <li>The coil body is drawn square but the winding is modelled round. No steel plate or nearby metal is included.</li>
+    <li>The steel plate is infinite, flat and linear, modelled by mirror images of every coil, core and magnet below its top face. The image strength is that of a thin permeable sheet (it depends on thickness and permeability). A 0.5 mm plate saturates near the cores above about 2 A; with "Reduce the plate's effect where it saturates" on, the image strength is cut until the estimated plate flux density at the drive current is at the saturation value. That is a first-order correction: check a thin plate in FEM.</li>
+    <li>The motion uses the path forces as a function of position only: no speed effects (eddy currents, back-EMF, current rise time of about 2 ms), no torque, and the coils switch instantly.</li>
+    <li>The coil body is drawn square but the winding is modelled round.</li>
   </ul>
 </div></section>
 
@@ -288,11 +309,13 @@ footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
 const $ = id => document.getElementById(id);
 const M = window.PlusModel;
 const NUM = ["body_w","body_h","flange","bore_d","wire_d","enamel","turns","pitch","core_d","core_len","core_mu_r","plane_gap","map_half",
-  "mag_n","mag_len","mag_wid","mag_thk","mag_space","mag_gap","mag_br","drive_current","path_step"];
+  "mag_n","mag_len","mag_wid","mag_thk","mag_space","mag_gap","mag_br","drive_current","path_step",
+  "plate_t","plate_mu_r","plate_gap","plate_bsat","moved_mass","mu_roll"];
 const SEL = ["bot_axis","mag_pattern","section"];
 const PRESETS = {
   base: {body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:100,core:true,core_d:10,core_len:20,core_mu_r:1000,
-    bot:true,mag_pattern:"halbach_down",mag_n:4,mag_len:25,mag_wid:25,mag_thk:10,mag_space:0,mag_gap:7,mag_br:0.39,drive_current:3},
+    bot:true,mag_pattern:"halbach_down",mag_n:4,mag_len:25,mag_wid:25,mag_thk:10,mag_space:0,mag_gap:7,mag_br:0.39,drive_current:3,
+    plate:true,plate_t:0.5,plate_mu_r:500,plate_gap:0},
   rec:  {body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:60,core:true,core_d:10,core_len:20,core_mu_r:1000,
     bot:true,mag_pattern:"halbach_down",mag_n:4,mag_len:25,mag_wid:40,mag_thk:15,mag_space:0,mag_gap:4,mag_br:0.39,drive_current:4},
   alt40:{body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:100,core:true,core_d:10,core_len:20,core_mu_r:1000,
@@ -307,6 +330,7 @@ function toForm() {
   SEL.forEach(k => $(k).value = cfg[k]);
   cfg.currents.forEach((v, i) => $("i" + (i + 1)).value = v);
   $("core").checked = !!cfg.core; $("bot").checked = !!cfg.bot;
+  $("plate").checked = !!cfg.plate; $("plate_saturation").checked = !!cfg.plate_saturation;
   $("mag_dirs").value = cfg.mag_dirs.join(", ");
   syncSlider();
 }
@@ -316,6 +340,7 @@ function fromForm() {
   cfg.mag_n = Math.max(1, Math.min(12, Math.round(cfg.mag_n)));
   cfg.currents = [1,2,3,4,5].map(i => { const v = parseFloat($("i" + i).value); return isFinite(v) ? v : 0; });
   cfg.core = $("core").checked; cfg.bot = $("bot").checked;
+  cfg.plate = $("plate").checked; cfg.plate_saturation = $("plate_saturation").checked;
   cfg.mag_dirs = $("mag_dirs").value.split(/[\s,]+/).filter(Boolean);
 }
 // bot position slider: distance from the start coil along the path
@@ -351,15 +376,16 @@ function sizeCanvas(cv, ratio) {
   return [cv.width, cv.height, dpr];
 }
 
-function computeMap() {
-  const n = 121, half = cfg.map_half * 1e-3, zp = P.z_top + cfg.plane_gap * 1e-3;
+function computeMap(n, currents, mcore, pos) {
+  n = n || 121; currents = currents || P.currents; mcore = mcore === undefined ? P.m_core : mcore; pos = pos || P.bot_pos;
+  const half = cfg.map_half * 1e-3, zp = P.z_top + cfg.plane_gap * 1e-3;
   const bx = new Float64Array(n * n), by = new Float64Array(n * n), bz = new Float64Array(n * n), hide = new Uint8Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = -half + 2 * half * i / (n - 1), y = half - 2 * half * j / (n - 1), k = j * n + i;
-    if (P.insideMagnet(P.bot_pos, x, y, zp)) { hide[k] = 1; continue; }
-    const b = P.field(x, y, zp); bx[k] = b[0]; by[k] = b[1]; bz[k] = b[2];
+    if (P.insideMagnet(pos, x, y, zp)) { hide[k] = 1; continue; }
+    const b = P.field(x, y, zp, currents, mcore, pos); bx[k] = b[0]; by[k] = b[1]; bz[k] = b[2];
   }
-  grid = {n, half, zp, bx, by, bz, hide};
+  grid = {n, half, zp, bx, by, bz, hide, currents, pos};
 }
 
 function computeSection() {
@@ -376,6 +402,7 @@ function computeSection() {
     }
     const x = col ? 0 : s, y = col ? s : 0;
     if (!h && P.insideMagnet(P.bot_pos, x, y, z)) h = true;
+    if (P.has_plate && z < P.z_plate) h = true;
     hide[k] = h ? 1 : 0;
     if (h) continue;
     const b = P.field(x, y, z);
@@ -413,7 +440,7 @@ function drawMap() {
     ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.strokeRect(sx(x) - bw / 2, sy(y) - bw / 2, bw, bw);
     ctx.strokeStyle = "#c27a3a"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.r_out * sc, 0, 7); ctx.stroke();
     if (P.has_core) { ctx.strokeStyle = "#555"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.core_r * sc, 0, 7); ctx.stroke(); }
-    const label = `${i + 1}: ${fmt(P.currents[i], 1)} A`, ty = sy(y) - bw / 2 - 6 * dpr;
+    const label = `${i + 1}: ${fmt(grid.currents[i], 1)} A`, ty = sy(y) - bw / 2 - 6 * dpr;
     ctx.fillStyle = "rgba(255,255,255,.85)"; const tw = ctx.measureText(label).width + 8 * dpr;
     ctx.fillRect(sx(x) - tw / 2, ty - 14 * dpr, tw, 18 * dpr);
     ctx.fillStyle = "#0b0b10"; ctx.fillText(label, sx(x), ty);
@@ -427,16 +454,15 @@ function drawMap() {
       arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 3 * dpr);
     }
   }
-  if (P.has_bot) drawBotTop(ctx, sx, sy, sc, dpr);
+  if (P.has_bot) drawBotTop(ctx, sx, sy, sc, dpr, grid.pos);
   $("bar").style.background = qty === "bz" ? gradient(DIV) : gradient(MAGMA);
   $("ticks").innerHTML = (qty === "bz" ? [-vmax, -vmax / 30, -lin, 0, lin, vmax / 30, vmax] : [lo, lo * 10, lo * 100, lo * 1000, vmax])
     .map(v => `<span>${fmt(v * 1e3, 3)}</span>`).join("");
   const what = {bz: "Bz [mT], symmetric log scale: blue is down, red is up", bmag: "|B| [mT], log scale", bxy: "lateral field [mT], log scale, arrows show direction"}[qty];
-  $("status").textContent = `${what}. Plane ${fmt(cfg.plane_gap, 1)} mm above the body top${P.has_bot ? ", bot magnets included (dashed outline)" : ""}.`;
+  if (!anim) $("status").textContent = `${what}. Plane ${fmt(cfg.plane_gap, 1)} mm above the body top${P.has_bot ? ", bot magnets included (dashed outline)" : ""}${P.has_plate ? ", steel plate under the coils" : ""}.`;
 }
 
-function drawBotTop(ctx, sx, sy, sc, dpr) {
-  const pos = P.bot_pos;
+function drawBotTop(ctx, sx, sy, sc, dpr, pos) {
   P.mag_off.forEach((o, k) => {
     const cx = sx(pos[0] + o[0]), cy = sy(pos[1] + o[1]), w = 2 * P.mag_half[0] * sc, h = 2 * P.mag_half[1] * sc, j = P.mag_j[k];
     ctx.setLineDash([5 * dpr, 3 * dpr]); ctx.strokeStyle = "#00a862"; ctx.lineWidth = 2 * dpr;
@@ -487,6 +513,11 @@ function drawSection() {
       const jh = col ? j[1] : j[0], m = Math.hypot(jh, j[2]) || 1, L = Math.min(sx(s0 + hw) - sx(s0 - hw), sz(zc - hz) - sz(zc + hz)) * 0.35;
       ctx.lineWidth = 2 * dpr; arrow(ctx, sx(s0) - jh / m * L, sz(zc) + j[2] / m * L, sx(s0) + jh / m * L, sz(zc) - j[2] / m * L, 6 * dpr); ctx.lineWidth = 1 * dpr;
     });
+  }
+  if (P.has_plate) {
+    const tp = Math.max(cfg.plate_t * 1e-3, (g.z1 - g.z0) * 0.012);
+    ctx.fillStyle = "#b9c2ca"; ctx.fillRect(0, sz(P.z_plate), W, sz(P.z_plate - tp) - sz(P.z_plate));
+    ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(`steel plate ${fmt(cfg.plate_t, 1)} mm${cfg.plate_t * 1e-3 < tp ? " (drawn thicker)" : ""}; field below it not shown`, 8 * dpr, sz(P.z_plate - tp) + 4 * dpr); ctx.textAlign = "center";
   }
   ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.strokeStyle = "#5ff0b4"; ctx.beginPath(); ctx.moveTo(0, sz(grid.zp)); ctx.lineTo(W, sz(grid.zp)); ctx.stroke(); ctx.setLineDash([]);
   ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1 * dpr;
@@ -543,6 +574,7 @@ function drawForceCards() {
 
 // ---------- path study ----------
 function runPath() {
+  stopAnim();
   if (!P || !P.has_bot) { path = null; drawPath(); return; }
   const token = ++pathToken, iDrive = cfg.drive_current, {fwd, start, s} = P.pathSetup(cfg.path_step), Pm = P;
   const res = {s: [], f_fwd: [], f_side: [], f_down: [], cog_fwd: [], cog_down: [], coils: [], power: [], f_fwd_best1: []};
@@ -558,7 +590,7 @@ function runPath() {
     $("prog").style.width = (100 * k / s.length) + "%";
     path = res; drawPath();
     if (k < s.length) setTimeout(stepFn, 0);
-    else $("pathStatus").textContent = `Done: ${s.length} positions at ${fmt(iDrive, 1)} A.`;
+    else { $("pathStatus").textContent = `Done: ${s.length} positions at ${fmt(iDrive, 1)} A.`; startMotion(); }
   };
   setTimeout(stepFn, 0);
 }
@@ -596,7 +628,7 @@ function drawPath() {
   $("pathTitle").textContent = `Moving from coil ${names[0]} to coil ${names[2]}`;
   if (!path || !path.s.length) { $("pathChart").getContext("2d").clearRect(0, 0, 9999, 9999); $("pathCards").innerHTML = ""; return; }
   const xs = path.s.map(v => v * 1e3), xMax = 2 * cfg.pitch, marks = [0, cfg.pitch, 2 * cfg.pitch].map((x, i) => ({x, label: `coil ${names[i]}`}));
-  const {start, fwd} = pathGeom(), cursor = (cfg.bot_x - start[0]) * fwd[0] + (cfg.bot_y - start[1]) * fwd[1];
+  const {start, fwd} = pathGeom(), cursor = anim ? anim.sNow * 1e3 : animHold !== null ? animHold * 1e3 : (cfg.bot_x - start[0]) * fwd[0] + (cfg.bot_y - start[1]) * fwd[1];
   lineChart($("pathChart"), 0.38, [
     {x: xs, y: path.cog_fwd, color: "#8a8f96", w: 1.5, dash: [5, 4], label: "cogging at 0 A", labelAt: Math.floor(xs.length * 0.55)},
     {x: xs, y: path.f_fwd_best1, color: "#4f81bd", w: 1.5, dash: [2, 3], label: "best single coil", labelAt: Math.floor(xs.length * 0.3)},
@@ -613,9 +645,58 @@ function drawPath() {
     card("Mean push", `${fmt(mean, 2)} N`, `${ok.toFixed(0)} % of the path at or above 1.98 N`),
     card("Largest cogging", `${fmt(cmax, 2)} N`, "sideways pull of the cores at 0 A, along the path"),
     card("Largest downward pull", `${fmt(Math.max(...path.f_down), 2)} N`, "adds to the normal force, and so to rolling friction"),
-    card("Peak power", `${fmt(pmax, 0)} W`, `all coils that are on, at ${fmt(cfg.drive_current, 1)} A`)
+    card("Peak power", `${fmt(pmax, 0)} W`, `all coils that are on, at ${fmt(cfg.drive_current, 1)} A`),
+    motion ? (motion.reached
+      ? card(`Time from coil ${names[0]} to coil ${names[2]}`, `${fmt(motion.t[motion.t.length - 1], 2)} s`, `released at rest, ${fmt(cfg.moved_mass, 1)} kg, top speed ${fmt(Math.max(...motion.v), 2)} m/s`, "good")
+      : card("Motion", `stalls at ${fmt(motion.s[motion.s.length - 1] * 1e3, 0)} mm`, `push there is below rolling friction (${fmt(cfg.moved_mass, 1)} kg, ${fmt(cfg.mu_roll, 2)})`, "bad")) : ""
   ].join("");
 }
+
+// ---------- motion and animation ----------
+let motion = null, anim = null, animHold = null;
+function interpIdx(sv) { let i = 0; path.s.forEach((s, k) => { if (Math.abs(s - sv) < Math.abs(path.s[i] - sv)) i = k; }); return i; }
+function startMotion() {
+  if (!path || !path.s.length) return;
+  motion = P.motion(path); drawPath();
+  playMotion();
+}
+function playMotion() {
+  stopAnim();
+  if (!motion) return;
+  const names = cfg.bot_axis === "y" ? ["1", "5"] : ["2", "4"];
+  if (motion.stalled && motion.t.length <= 1) {
+    $("motionStatus").textContent = `The bot cannot start: at coil ${names[0]} the push is ${fmt(path.f_fwd[0], 2)} N, below the rolling friction of about ${fmt(cfg.mu_roll * (cfg.moved_mass * 9.81 + path.f_down[0]), 2)} N.`;
+    return;
+  }
+  const {start, fwd} = pathGeom(), speed = parseFloat($("speed").value) || 0.25, t0 = performance.now(), tEnd = motion.t[motion.t.length - 1];
+  const Pm = P, token = {};
+  anim = token; anim.sNow = 0;
+  const frame = () => {
+    if (anim !== token) return;
+    const tSim = Math.min(tEnd, (performance.now() - t0) / 1000 * speed);
+    let k = 0; while (k + 1 < motion.t.length && motion.t[k + 1] <= tSim) k++;
+    const sNow = motion.s[k], vNow = motion.v[k], i = interpIdx(sNow);
+    anim.sNow = sNow;
+    const pos = [start[0] * 1e-3 + fwd[0] * sNow, start[1] * 1e-3 + fwd[1] * sNow], cur = path.coils[i];
+    const mc = Pm.solveCores(cur, pos);
+    computeMap(61, cur, mc, pos); drawMap(); drawPath();
+    $("motionStatus").textContent = `t ${fmt(tSim, 2)} s, ${fmt(sNow * 1e3, 0)} mm from coil ${names[0]}, speed ${fmt(vNow, 2)} m/s, push ${fmt(path.f_fwd[i], 2)} N. Coils on: ` +
+      (cur.map((c, j) => c ? `${j + 1} ${c > 0 ? "+" : "−"}${fmt(Math.abs(c), 1)} A` : "").filter(Boolean).join(", ") || "none");
+    if (tSim < tEnd) requestAnimationFrame(frame);
+    else {
+      anim = null; animHold = sNow;
+      $("motionStatus").textContent = motion.reached
+        ? `Reached coil ${names[1]} in ${fmt(tEnd, 2)} s, top speed ${fmt(Math.max(...motion.v), 2)} m/s. The map shows the last position; press Simulate to return to your own currents.`
+        : `Stalled at ${fmt(sNow * 1e3, 0)} mm after ${fmt(tEnd, 2)} s: the push there is below rolling friction.`;
+      drawPath();
+    }
+  };
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    anim = null; $("motionStatus").textContent = motion.reached ? `Reaches coil ${names[1]} in ${fmt(tEnd, 2)} s (animation off: reduced motion is set).` : `Stalls at ${fmt(motion.s[motion.s.length - 1] * 1e3, 0)} mm.`; return;
+  }
+  requestAnimationFrame(frame);
+}
+function stopAnim() { anim = null; animHold = null; }
 
 function pathHover(ev) {
   if (!path || !path.s.length) return;
@@ -638,6 +719,12 @@ function drawDerived() {
   if (cfg.pitch < cfg.body_w) html += `<p class="warn" style="margin:8px 0 0">The pitch is smaller than the coil body: the coils overlap.</p>`;
   if (P.has_core && cfg.core_d > cfg.bore_d) html += `<p class="warn" style="margin:8px 0 0">The core is wider than the bore.</p>`;
   if (P.has_core && cfg.core_len > cfg.body_h) html += `<p class="warn" style="margin:8px 0 0">Core length is capped at the body height.</p>`;
+  if (P.has_plate) {
+    const bp = Math.max(...P.plateFluxDensity(P.currents, P.m_core, P.bot_pos));
+    $("plateNote").innerHTML = `Image strength ${P.plate_R.toFixed(2)} (1 is ideal iron; ${P.plate_R_lin.toFixed(2)} before saturation). ` +
+      (P.plate_sat_note ? `<span class="warn">${esc(P.plate_sat_note[0].toUpperCase() + P.plate_sat_note.slice(1))}.</span> ` : "") +
+      `Plate flux density near the coils now: about ${fmt(bp, 2)} T.`;
+  } else $("plateNote").textContent = "No plate: the field below the coils is open air.";
   if (P.has_bot && cfg.plane_gap >= cfg.mag_gap) html += `<p class="warn" style="margin:8px 0 0">The map plane cuts through the magnets; their inside is drawn grey.</p>`;
   $("derived").innerHTML = html;
 }
@@ -647,6 +734,7 @@ function cfgJSON() { const out = {}; Object.keys(M.DEFAULTS).forEach(k => out[k]
 let busy = false, pending = false;
 function run(withPath) {
   if (busy) { pending = true; return; }
+  stopAnim();
   fromForm(); syncSlider();
   try { localStorage.setItem("plusfield.cfg.v2", JSON.stringify(cfg)); } catch (e) {}
   $("cfgText").value = cfgJSON();
@@ -655,11 +743,11 @@ function run(withPath) {
   setTimeout(() => {
     try {
       P = new M.Platform(cfg);
-      const geomKey = JSON.stringify([cfg.body_w, cfg.body_h, cfg.flange, cfg.bore_d, cfg.wire_d, cfg.enamel, cfg.turns, cfg.pitch, cfg.core, cfg.core_d, cfg.core_len, cfg.core_mu_r]);
+      const geomKey = JSON.stringify([cfg.body_w, cfg.body_h, cfg.flange, cfg.bore_d, cfg.wire_d, cfg.enamel, cfg.turns, cfg.pitch, cfg.core, cfg.core_d, cfg.core_len, cfg.core_mu_r, cfg.plate, cfg.plate_t, cfg.plate_mu_r, cfg.plate_gap, cfg.plate_saturation, cfg.plate_bsat, cfg.drive_current]);
       if (geomKey !== lastGeomKey) { mut = P.mutuals(); lastGeomKey = geomKey; }
       computeMap(); computeSection();
       drawDerived(); drawMap(); drawSection(); drawTables(); drawForceCards();
-      const pk = JSON.stringify([geomKey, cfg.bot, cfg.bot_axis, cfg.mag_gap, cfg.mag_n, cfg.mag_len, cfg.mag_wid, cfg.mag_thk, cfg.mag_space, cfg.mag_br, cfg.mag_pattern, cfg.mag_dirs, cfg.drive_current, cfg.path_step]);
+      const pk = JSON.stringify([geomKey, cfg.plate, cfg.plate_t, cfg.plate_mu_r, cfg.plate_gap, cfg.plate_saturation, cfg.plate_bsat, cfg.bot, cfg.bot_axis, cfg.mag_gap, cfg.mag_n, cfg.mag_len, cfg.mag_wid, cfg.mag_thk, cfg.mag_space, cfg.mag_br, cfg.mag_pattern, cfg.mag_dirs, cfg.drive_current, cfg.path_step]);
       if (pk !== pathKey || withPath) { pathKey = pk; runPath(); } else drawPath();
     } catch (e) {
       $("status").textContent = "Could not compute: " + e.message;
@@ -677,6 +765,9 @@ $("section").addEventListener("change", () => { fromForm(); computeSection(); dr
 $("qty").addEventListener("change", () => grid && drawMap());
 $("run").addEventListener("click", () => run());
 $("runPath").addEventListener("click", () => run(true));
+$("replay").addEventListener("click", () => { if (path) { motion = P.motion(path); playMotion(); } });
+$("stopAnim").addEventListener("click", () => { stopAnim(); computeMap(); drawMap(); drawPath(); });
+["moved_mass", "mu_roll"].forEach(id => $(id).addEventListener("input", () => { fromForm(); if (path && P) { motion = P.motion(path); drawPath(); } }));
 document.querySelectorAll("[data-br]").forEach(b => b.addEventListener("click", () => { $("mag_br").value = b.dataset.br; schedule(); }));
 document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
   Object.assign(cfg, PRESETS[b.dataset.preset]); setPos(cfg.pitch * 0.5); toForm(); run();

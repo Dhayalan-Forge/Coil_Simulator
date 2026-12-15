@@ -1,7 +1,8 @@
 # 5-coil plus field simulator: run it locally
 
 Files
-- index.html          the page (coil and bot inputs, field map, section, force along the path, tables)
+- index.html          the page (coil, bot and steel plate inputs, field map, section, force along the path,
+                      animated bot motion, tables)
 - model.js            the field model (same physics and JSON keys as plus_field.py)
 - plus_field.py.txt   copy of the Python script, shown in the page's code panel
 
@@ -23,3 +24,13 @@ Python version (also runs the path study and saves plus_field_path.png)
     pip install numpy scipy matplotlib
     python plus_field.py                 (defaults)
     python plus_field.py my_config.json  (JSON from the page's "Copy config" box)
+
+Steel plate and motion
+- The steel plate under the coils is on by default (0.5 mm, relative permeability 500). Untick
+  "Steel plate in the simulation" to remove it, or set "plate": false in the JSON.
+- A 0.5 mm plate saturates near the cores above about 2 A. With the saturation option on, the
+  plate's effect is reduced to match. Plates of 2 mm and thicker stay unsaturated up to about 6 A.
+- "Run path study" now ends by releasing the bot at rest at the start coil and moving it with
+  m a = push - rolling friction x (weight + magnetic down pull). The map follows the bot and the coils
+  switch as it moves. Moved mass and rolling friction are inputs. "Play motion again" replays it.
+
