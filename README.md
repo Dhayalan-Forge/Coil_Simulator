@@ -1,36 +1,29 @@
-# 5-coil plus field simulator: run it locally
+# Milestone 0.5 coil row simulator: run it locally
 
 Files
-- index.html          the page (coil, bot and steel plate inputs, field map, section, force along the path,
-                      animated bot motion, tables)
-- model.js            the field model (same physics and JSON keys as plus_field.py)
-- plus_field.py.txt   copy of the Python script, shown in the page's code panel
+- index.html            the page
+- app.js                drawing, controls and bot motion
+- model.js              the field and force model (same physics and JSON keys as line_field.py)
+- line_field.py.txt     the Python version, shown in the page's code panel
 
 Run
-1. Open a terminal in this folder.
-2. Start a local web server (Python 3 is enough):
-       python -m http.server 8000
-3. Open http://localhost:8000 in a browser.
+1. Open a terminal in this folder and run: python -m http.server 8000
+2. Open http://localhost:8000 in a browser.
+Opening index.html directly also works, except for the Python code panel.
 
-Notes
-- Opening index.html directly (file://) also works for the simulator itself;
-  only the Python code panel needs the server, because browsers block fetch() from file://.
-- The page loads two Google Fonts (Inter, Space Grotesk). Offline it falls back to system fonts.
-- No build step, no npm packages. Everything runs in the browser.
-- To check the model in Node: node -e "const M=require('./model.js'); const p=new M.Platform({}); console.log(p.field(0,0,p.z_top+0.007))"
-  This prints the field (Tesla) 7 mm above the centre coil, bot magnets included.
+Defaults: 10 coils at 32 mm pitch, 30 x 30 x 20 mm, 3 mm flange, about 165 turns (estimated from the measured 0.34 ohm),
+10 mm iron cores, 0.5 mm steel plate, 5 ferrite Halbach blocks of 30 x 20 x 30 mm, 5 mm gap, 3 A, 1 kg bot + 2 kg payload.
 
-Python version (also runs the path study and saves plus_field_path.png)
-    pip install numpy scipy matplotlib
-    python plus_field.py                 (defaults)
-    python plus_field.py my_config.json  (JSON from the page's "Copy config" box)
+Check the model in Node:
+  node -e "const M=require('./model.js');const p=new M.Platform({});console.log(Math.min(...p.pathStudy().f_fwd))"
+prints the weakest push between coil 3 and coil 8, about 4.61 N.
 
-Steel plate and motion
-- The steel plate under the coils is on by default (0.5 mm, relative permeability 500). Untick
-  "Steel plate in the simulation" to remove it, or set "plate": false in the JSON.
-- A 0.5 mm plate saturates near the cores above about 2 A. With the saturation option on, the
-  plate's effect is reduced to match. Plates of 2 mm and thicker stay unsaturated up to about 6 A.
-- "Run path study" now ends by releasing the bot at rest at the start coil and moving it with
-  m a = push - rolling friction x (weight + magnetic down pull). The map follows the bot and the coils
-  switch as it moves. Moved mass and rolling friction are inputs. "Play motion again" replays it.
+Python version: save line_field.py.txt as line_field.py, then
+  pip install numpy scipy
+  python line_field.py                 (defaults, takes under a minute)
+  python line_field.py my_config.json  (JSON from the page's "Copy config" box)
 
+This copy of line_field.py differs from ../line_study/line_field.py in two ways: it has the command line above, and the plate
+saturation check looks under the coil that is driven (the original looks under coil 3 while driving coil 6).
+
+The earlier 5-coil plus version of the site is in ../web_5coil_plus/.
