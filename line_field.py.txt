@@ -1,0 +1,609 @@
+"""Coil-row version of plus_field.py: N coils in a straight line (default 10, the Milestone 0.5 prototype)
+and a bot carrying a row of block magnets that travels along the line.
+
+The physics is unchanged from plus_field.py (exact loop formula for the windings, 1 mm disc model of the soft-iron
+cores solved together with tanh saturation at 1.5 T, closed-form block magnets, image model of the steel plate,
+force on the bot as a dipole cloud). Only the layout changed: the coils sit at x = (k - (n-1)/2) * pitch, y = 0,
+and the bot moves along +x with its magnet row along x. Forces from the iron cores are +-25 % until an FEM check.
+
+New keys compared with plus_field.py: n_coils, mag_density (kg/m^3). bot_axis must be "x".
+Use it from line_magnet_study.py, or:
+    from line_field import Platform
+    p = Platform({"mag_thk": 18.0})
+    path = p.path_study()
+"""
+import json
+import sys
+
+import numpy as np
+from scipy.special import ellipe, ellipk
+
+MU0 = 4e-7 * np.pi
+RHO_CU = 1.72e-8          # copper resistivity at 20 C [ohm m]
+MS = 1.5 / MU0            # iron saturation magnetisation [A/m]
+
+# All lengths in mm, currents in A, Br in T (converted to SI inside).
+DEFAULTS = {
+    "body_w": 50.0,        # square coil body width [mm]
+    "body_h": 20.0,        # overall coil body height including flanges [mm]
+    "flange": 2.0,         # flange thickness, top and bottom [mm]
+    "bore_d": 10.0,        # centre post / bore diameter = winding inner diameter [mm]
+    "wire_d": 0.80,        # bare copper diameter [mm]
+    "enamel": 0.05,        # enamel build added to the diameter [mm]
+    "turns": 350,          # turns per coil
+    "pitch": 100.0,        # centre-to-centre distance [mm]
+    "currents": [0.0, 0.0, 2.0, 0.0, 0.0],   # coil 1..5 current [A], sign = direction (+ = field up)
+    "core": True,          # soft-iron core in every bore
+    "core_d": 10.0,        # core diameter [mm]
+    "core_len": 20.0,      # core length [mm] (top flush with the body top)
+    "core_mu_r": 1000.0,   # relative permeability
+    "plane_gap": 3.5,      # map plane height above the body top [mm]
+    "section": "column",   # "row" = x-z section through 2-3-4, "column" = y-z section through 1-3-5
+    "map_half": 150.0,     # half width of the map [mm]
+    "map_n": 121,          # map points per side
+    "n_r": 6,              # loops across the winding radius
+    "n_z": 6,              # loops along the winding height
+    # --- bot magnets ---
+    "bot": True,           # include the bot
+    "bot_axis": "y",       # array runs along y (moves on the 1-3-5 line) or x (2-3-4 line)
+    "bot_x": 0.0,          # bot centre [mm]
+    "bot_y": 50.0,
+    "mag_gap": 7.0,        # air gap from the coil body top to the magnet bottom faces [mm]
+    "mag_n": 4,            # number of blocks in the row
+    "mag_len": 25.0,       # block length along the array [mm]
+    "mag_wid": 25.0,       # block width across the array [mm]
+    "mag_thk": 10.0,       # block thickness [mm]
+    "mag_space": 0.0,      # gap between neighbouring blocks [mm]
+    "mag_br": 0.39,        # remanence [T]: ferrite Y30 about 0.38-0.40, N42 about 1.3
+    "mag_pattern": "halbach_down",   # halbach_down, halbach_up, alternating, all_down, custom
+    "mag_dirs": ["down", "back", "up", "fwd"],   # used when mag_pattern = custom: up, down, fwd, back
+    "drive_current": 3.0,  # current used for the path study [A]
+    "path_step": 4.0,      # path study step [mm]
+    "mag_cells": [4, 4, 2],  # dipoles per block along, across, through (force accuracy vs speed)
+    # --- steel plate under the coils ---
+    "plate": True,         # steel plate under the coil bodies
+    "plate_t": 0.5,        # plate thickness [mm]
+    "plate_mu_r": 500.0,   # relative permeability of the plate (mild steel sheet roughly 200-2000)
+    "plate_gap": 0.0,      # gap between the coil body bottom and the plate top [mm]
+    "plate_saturation": True,  # cut the plate's image strength where the thin plate would saturate
+    "plate_bsat": 1.5,     # plate saturation flux density [T]
+    # --- motion ---
+    "moved_mass": 2.0,     # bot + payload [kg]
+    "mu_roll": 0.05,       # rolling friction coefficient
+}
+
+PATTERNS = {               # directions from the start of the array (the end toward coil 1, or coil 2) onward
+    "halbach_down": ["down", "back", "up", "fwd"],   # strong side down, toward the coils (checked numerically)
+    "halbach_up": ["down", "fwd", "up", "back"],
+    "alternating": ["down", "up", "down", "up"],
+    "all_down": ["down", "down", "down", "down"],
+}
+
+
+# ---------------------------------------------------------------------------
+# Field sources
+# ---------------------------------------------------------------------------
+def loop_b(rho, z, a, current):
+    """(Br, Bz) [T] of a circular loop of radius a [m] at z = 0, at cylindrical (rho, z) [m]."""
+    rho, z = np.broadcast_arrays(np.abs(np.asarray(rho, float)), np.asarray(z, float))
+    near = rho < 1e-7
+    rs = np.where(near, 1.0, rho)
+    al, be = rs / a, z / a
+    q = (1 + al) ** 2 + be ** 2
+    k2 = np.clip(4 * al / q, 0, 1 - 1e-15)
+    kk, ee = ellipk(k2), ellipe(k2)
+    d2 = np.maximum(q - 4 * al, 1e-24)
+    pref = MU0 * current / (2 * np.pi * a * np.sqrt(q))
+    bz = pref * (kk + (1 - al ** 2 - be ** 2) / d2 * ee)
+    br = pref * (z / rs) * (-kk + (1 + al ** 2 + be ** 2) / d2 * ee)
+    den = a ** 2 + z ** 2
+    bz_ax = MU0 * current * a ** 2 / (2 * den ** 1.5)
+    return np.where(near, 0.0, br), np.where(near, bz_ax, bz)
+
+
+def cuboid_bz_mag(x, y, z, a, b, c, j):
+    """B [T] (outside the block) of a cuboid with half sizes a, b, c along x, y, z, centred at the origin,
+    magnetised along +z with polarisation j = mu0*M [T]. Closed form from the magnetic surface charges."""
+    bx = np.zeros(np.broadcast(x, y, z).shape); by = np.zeros_like(bx); bz = np.zeros_like(bx)
+    for n, xn in enumerate((-a, a)):
+        for m, ym in enumerate((-b, b)):
+            for k, zk in enumerate((-c, c)):
+                s = (-1) ** (n + m + k)
+                X, Y, Z = x - xn, y - ym, z - zk
+                R = np.sqrt(X * X + Y * Y + Z * Z)
+                bz -= s * np.arctan2(X * Y, Z * R)
+                bx += s * np.log(np.maximum(Y + R, 1e-300))
+                by += s * np.log(np.maximum(X + R, 1e-300))
+    f = j / (4 * np.pi)
+    return f * bx, f * by, f * bz
+
+
+def cuboid_b(x, y, z, centre, half, jvec):
+    """B [T] of a block at centre (3) with half sizes (3) and polarisation vector jvec [T] (any direction)."""
+    X, Y, Z = x - centre[0], y - centre[1], z - centre[2]
+    hx, hy, hz = half
+    bx = np.zeros(np.broadcast(X, Y, Z).shape); by = np.zeros_like(bx); bz = np.zeros_like(bx)
+    if jvec[2]:
+        u, v, w = cuboid_bz_mag(X, Y, Z, hx, hy, hz, jvec[2]); bx += u; by += v; bz += w
+    if jvec[0]:        # cyclic relabel (y, z, x) -> (x', y', z'): magnetisation along x becomes z'
+        u, v, w = cuboid_bz_mag(Y, Z, X, hy, hz, hx, jvec[0]); by += u; bz += v; bx += w
+    if jvec[1]:        # (z, x, y) -> (x', y', z')
+        u, v, w = cuboid_bz_mag(Z, X, Y, hz, hx, hy, jvec[1]); bz += u; bx += v; by += w
+    return bx, by, bz
+
+
+# ---------------------------------------------------------------------------
+# Self-checks
+# ---------------------------------------------------------------------------
+def self_checks():
+    worst = 0.0
+    for rho, z, a in [(0.005, 0.010, 0.02), (0.03, 0.015, 0.02), (0.019, 0.003, 0.02), (0.1, 0.01, 0.015)]:
+        n = 4000
+        ph = (np.arange(n) + 0.5) * 2 * np.pi / n
+        dph = 2 * np.pi / n
+        sx, sy = a * np.cos(ph), a * np.sin(ph)
+        dlx, dly = -a * np.sin(ph) * dph, a * np.cos(ph) * dph
+        rx, ry, rz = rho - sx, -sy, z
+        r3 = (rx ** 2 + ry ** 2 + rz ** 2) ** 1.5
+        br_n = MU0 / (4 * np.pi) * np.sum(dly * rz / r3)
+        bz_n = MU0 / (4 * np.pi) * np.sum((dlx * ry - dly * rx) / r3)
+        br, bz = loop_b(rho, z, a, 1.0)
+        s = max(abs(br_n), abs(bz_n))
+        worst = max(worst, abs(br - br_n) / s, abs(bz - bz_n) / s)
+    print(f"[{'PASS' if worst < 1e-6 else 'FAIL'}] coil loop formula vs Biot-Savart, worst relative error {worst:.1e}")
+    if worst >= 1e-6:
+        raise RuntimeError("loop formula check failed")
+
+    half = (0.0125, 0.010, 0.005)
+    pts = np.array([[0.003, 0.004, -0.012], [0.03, -0.01, 0.002], [-0.02, 0.015, 0.02], [0.001, 0.0, -0.006]])
+    for jvec in ((0, 0, 0.39), (0.39, 0, 0), (0, -0.39, 0)):
+        try:
+            import magpylib as magpy
+            mine = np.array(cuboid_b(pts[:, 0], pts[:, 1], pts[:, 2], (0, 0, 0), half, jvec)).T
+            ref = magpy.magnet.Cuboid(polarization=jvec, dimension=[2 * h for h in half]).getB(pts)
+            name, tol = "magpylib", 1e-6
+        except ImportError:   # far-field dipole check instead
+            far = np.array([[0.3, 0.2, -0.25]])
+            mine = np.array(cuboid_b(far[:, 0], far[:, 1], far[:, 2], (0, 0, 0), half, jvec)).T
+            m = np.array(jvec) / MU0 * 8 * np.prod(half)
+            r = far[0]; rn = np.linalg.norm(r)
+            ref = MU0 / (4 * np.pi) * (3 * r * np.dot(m, r) / rn ** 5 - m / rn ** 3)[None, :]
+            name, tol = "far-field dipole", 2e-2
+        err = np.max(np.abs(mine - ref)) / np.max(np.abs(ref))
+        ok = err < tol
+        print(f"[{'PASS' if ok else 'FAIL'}] block magnet field (J along {'xyz'[np.nonzero(jvec)[0][0]]}) vs {name}: {err:.1e}")
+        if not ok:
+            raise RuntimeError("cuboid field check failed")
+
+
+
+# Prototype defaults (30 x 30 x 20 mm bobbin, 200 turns, 10 mm core, 32 mm pitch, 10 coils, ferrite row).
+DEFAULTS.update({
+    "n_coils": 10, "currents": None,
+    "body_w": 30.0, "turns": 200, "pitch": 32.0, "enamel": 0.05,
+    "bot_axis": "x", "bot_x": 0.0, "bot_y": 0.0,
+    "mag_gap": 5.0, "mag_n": 4, "mag_len": 30.0, "mag_wid": 30.0, "mag_thk": 18.0, "mag_space": 0.0,
+    "mag_br": 0.39, "mag_density": 4900.0, "mag_pattern": "alternating",
+    "drive_current": 3.0, "path_step": 2.0, "mag_cells": [4, 4, 2],
+    "moved_mass": 3.0, "mu_roll": 0.05,
+})
+
+
+class Platform:
+    def __init__(self, cfg):
+        c = {**DEFAULTS, **cfg}
+        self.cfg = c
+        mm = 1e-3
+        self.pitch = c["pitch"] * mm
+        P = self.pitch
+        self.nc = int(c["n_coils"])
+        self.centres = np.array([((k - (self.nc - 1) / 2) * P, 0.0) for k in range(self.nc)], float)
+        self.currents = np.zeros(self.nc) if c["currents"] is None else np.asarray(c["currents"], float)
+        if self.currents.size != self.nc:
+            raise ValueError("currents needs one value per coil")
+
+        # winding
+        self.body_w, self.body_h, self.flange = c["body_w"] * mm, c["body_h"] * mm, c["flange"] * mm
+        self.win_h = self.body_h - 2 * self.flange
+        if self.win_h <= 0:
+            raise ValueError("body height must be larger than two flanges")
+        self.r_in = 0.5 * c["bore_d"] * mm
+        wp = (c["wire_d"] + c["enamel"]) * mm
+        self.n = float(c["turns"])
+        self.r_out = self.r_in + self.n * wp ** 2 / self.win_h
+        self.fits = self.r_out <= 0.5 * self.body_w
+        self.z_top = 0.5 * self.win_h + self.flange          # body top, z = 0 is the winding mid-plane
+        a_cu = np.pi * (c["wire_d"] * mm) ** 2 / 4
+        self.wire_len = self.n * np.pi * (self.r_in + self.r_out)
+        self.r20 = RHO_CU * self.wire_len / a_cu
+        self.l_wheeler = self._wheeler()
+
+        # steel plate: mirror plane at its top face, image strength R
+        self.has_plate = bool(c["plate"])
+        self.z_plate = -0.5 * self.body_h - c["plate_gap"] * mm
+        self.plate_R = self.plate_R_lin = 0.0
+        if self.has_plate:
+            mu, t, k = c["plate_mu_r"], c["plate_t"] * mm, 1.0 / max(self.r_out, 1e-4)
+            self.plate_R_lin = (mu ** 2 - 1) * np.sinh(k * t) / ((mu ** 2 + 1) * np.sinh(k * t) + 2 * mu * np.cosh(k * t))
+
+        nr, nz = int(c["n_r"]), int(c["n_z"])
+        dr, dz = (self.r_out - self.r_in) / nr, self.win_h / nz
+        rr = self.r_in + dr * (np.arange(nr) + 0.5)
+        zz = -0.5 * self.win_h + dz * (np.arange(nz) + 0.5)
+        self.loop_r, self.loop_z = [g.ravel() for g in np.meshgrid(rr, zz, indexing="ij")]
+        self.turns_per_loop = self.n / self.loop_r.size
+
+        # cores
+        self.has_core = bool(c["core"])
+        self.core_z = np.zeros(0)
+        if self.has_core:
+            self.core_r = 0.5 * c["core_d"] * mm
+            L = min(c["core_len"] * mm, self.body_h)
+            nd = max(1, int(round(L / 1e-3)))
+            self.dz_core = L / nd
+            self.core_z = self.z_top - L + self.dz_core * (np.arange(nd) + 0.5)
+            self.chi = c["core_mu_r"] - 1.0
+            self._core_matrix()
+            # coil field on every core disc per 1 A in each coil: real coils, and their plate images per unit R
+            self.bc_real, self.bc_img = np.zeros((self.nc, self.nc * nd)), np.zeros((self.nc, self.nc * nd))
+            for cc in range(self.nc):
+                xs, ys = np.full(nd, self.centres[cc, 0]), np.full(nd, self.centres[cc, 1])
+                for j in range(self.nc):
+                    self.plate_R = 0.0
+                    self.bc_real[j, cc * nd:(cc + 1) * nd] = self.coil_field(j, xs, ys, self.core_z, 1.0)[2]
+                    if self.has_plate:
+                        self.plate_R = 1.0
+                        self.bc_img[j, cc * nd:(cc + 1) * nd] = self.coil_field(j, xs, ys, self.core_z, 1.0)[2] - self.bc_real[j, cc * nd:(cc + 1) * nd]
+        self._set_plate_R(self.plate_R_lin)
+        self.plate_sat_note = ""
+        if self.has_plate and c["plate_saturation"]:
+            self._saturate_plate()
+
+        # bot
+        self.has_bot = bool(c["bot"])
+        self.bot_pos = None
+        if self.has_bot:
+            self._setup_bot()
+            self.bot_pos = np.array([c["bot_x"], c["bot_y"]]) * mm
+        self.m_core = self.solve_cores(self.currents, self.bot_pos)
+
+    def _wheeler(self):
+        inch = 0.0254
+        a = 0.5 * (self.r_in + self.r_out) / inch
+        b, cdep = self.win_h / inch, (self.r_out - self.r_in) / inch
+        return 0.8 * (a * self.n) ** 2 / (6 * a + 9 * b + 10 * cdep) * 1e-6
+
+    # --- coils and cores ---
+    def coil_field(self, j, x, y, z, current):
+        x, y, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), np.asarray(z, float))
+        dx, dy = x - self.centres[j, 0], y - self.centres[j, 1]
+        rho = np.hypot(dx, dy)
+        cos_t = np.where(rho > 1e-12, dx / np.maximum(rho, 1e-12), 0)
+        sin_t = np.where(rho > 1e-12, dy / np.maximum(rho, 1e-12), 0)
+        bx = np.zeros_like(rho); by = np.zeros_like(rho); bz = np.zeros_like(rho)
+        i_loop = current * self.turns_per_loop
+        for a, zl in zip(self.loop_r, self.loop_z):
+            br, bzz = loop_b(rho, z - zl, a, i_loop)
+            if self.has_plate:          # image loop below the plate face, same current sense
+                br2, bz2 = loop_b(rho, z - (2 * self.z_plate - zl), a, self.plate_R * i_loop)
+                br, bzz = br + br2, bzz + bz2
+            bx += br * cos_t; by += br * sin_t; bz += bzz
+        return bx, by, bz
+
+    def disc_field(self, m, l, x, y, z, mag):
+        """Field of disc l of core m carrying magnetisation mag [A/m]."""
+        x, y, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), np.asarray(z, float))
+        dx, dy = x - self.centres[m, 0], y - self.centres[m, 1]
+        rho = np.hypot(dx, dy)
+        cos_t = np.where(rho > 1e-12, dx / np.maximum(rho, 1e-12), 0)
+        sin_t = np.where(rho > 1e-12, dy / np.maximum(rho, 1e-12), 0)
+        br, bz = loop_b(rho, z - self.core_z[l], self.core_r, mag * self.dz_core)
+        if self.has_plate:
+            br2, bz2 = loop_b(rho, z - (2 * self.z_plate - self.core_z[l]), self.core_r, self.plate_R * mag * self.dz_core)
+            br, bz = br + br2, bz + bz2
+        return br * cos_t, br * sin_t, bz
+
+    def _core_matrix(self):
+        """G[(c,k),(m,l)] = Bz at disc k on core c's axis from disc l of core m carrying M = 1 A/m."""
+        nd = self.core_z.size
+        G, Gi = np.zeros((self.nc * nd, self.nc * nd)), np.zeros((self.nc * nd, self.nc * nd))
+        for c in range(self.nc):
+            for m in range(self.nc):
+                d = np.hypot(*(self.centres[c] - self.centres[m]))
+                for k in range(nd):
+                    G[c * nd + k, m * nd:(m + 1) * nd] = loop_b(d, self.core_z[k] - self.core_z, self.core_r, self.dz_core)[1]
+                    if self.has_plate:
+                        Gi[c * nd + k, m * nd:(m + 1) * nd] = loop_b(d, self.core_z[k] - (2 * self.z_plate - self.core_z), self.core_r, self.dz_core)[1]
+        self.G_real, self.G_img = G, Gi
+
+    def _set_plate_R(self, R):
+        """Image strength of the plate; rebuilds the core matrices that depend on it."""
+        self.plate_R = R if self.has_plate else 0.0
+        if self.has_core:
+            self.G = self.G_real + self.plate_R * self.G_img
+            self.A_lin = np.diag(np.full(self.G.shape[0], 1 + self.chi)) - self.chi * self.G / MU0
+            self.bc_unit = self.bc_real + self.plate_R * self.bc_img
+
+    def _saturate_plate(self):
+        """A thin plate saturates near the cores. Reduce the image strength until the estimated plate flux density
+        at the reference current (the drive current, or the largest entered current, in one coil) is at most plate_bsat.
+        One R is then used for every state of this run: a conservative, first-order correction."""
+        c = self.cfg
+        i_ref = max(abs(c["drive_current"]) if c["bot"] else 0.0, float(np.max(np.abs(self.currents))), 1e-6)
+        cur = np.zeros(self.nc); cur[self.nc // 2] = i_ref
+        r = self.plate_R_lin
+        for _ in range(12):
+            self._set_plate_R(r)
+            b = self.plate_flux_density(cur, self.solve_cores(cur))[self.nc // 2]   # under the driven coil
+            target = self.plate_R_lin * min(1.0, c["plate_bsat"] / max(b, 1e-12)) if b > c["plate_bsat"] else self.plate_R_lin
+            if b <= c["plate_bsat"] * 1.01 and r >= target - 1e-3:
+                break
+            r = 0.5 * r + 0.5 * min(target, r * c["plate_bsat"] / b)
+        self._set_plate_R(r)
+        self.plate_b_ref, self.plate_i_ref = b, i_ref
+        if r < self.plate_R_lin - 1e-3:
+            self.plate_sat_note = (f"plate saturates at {i_ref:.1f} A: image strength cut from {self.plate_R_lin:.2f} to {r:.2f}")
+
+    def solve_cores(self, currents, bot_pos=None, b_mag_axis=None):
+        """Magnetisation [A/m] of every core disc (shape n_coils x n_disc), all cores solved together."""
+        if not self.has_core:
+            return None
+        b_ext = np.asarray(currents, float) @ self.bc_unit
+        if b_mag_axis is None and bot_pos is not None and self.has_bot:
+            b_mag_axis = self.magnet_axis_field(bot_pos)
+        if b_mag_axis is not None:
+            b_ext = b_ext + b_mag_axis
+        m = np.linalg.solve(self.A_lin, self.chi * b_ext / MU0)
+        h = (b_ext + self.G @ m) / MU0 - m
+        if np.max(self.chi * np.abs(h) / MS) > 0.05:   # tanh(x)/x differs from 1 by > 0.1 %: iterate for saturation
+            chi_eff = np.full(b_ext.size, self.chi)
+            for _ in range(80):
+                chi_sat = np.where(np.abs(h) > 1e-6, MS * np.tanh(self.chi * h / MS) / np.where(h == 0, 1, h), self.chi)
+                new = 0.5 * chi_eff + 0.5 * chi_sat
+                done = np.max(np.abs(new - chi_eff) / chi_eff) < 1e-7
+                chi_eff = new
+                A = np.diag(1 + chi_eff) - chi_eff[:, None] * self.G / MU0
+                m = np.linalg.solve(A, chi_eff * b_ext / MU0)
+                h = (b_ext + self.G @ m) / MU0 - m
+                if done:
+                    break
+        return m.reshape(self.nc, -1)
+
+    # --- bot magnets ---
+    def _setup_bot(self):
+        c, mm = self.cfg, 1e-3
+        n = int(c["mag_n"])
+        dirs = list(c["mag_dirs"]) if c["mag_pattern"] == "custom" else [PATTERNS[c["mag_pattern"]][k % 4] for k in range(n)]
+        if len(dirs) < n:
+            raise ValueError("mag_dirs needs one direction per block")
+        L, W, T, S = c["mag_len"] * mm, c["mag_wid"] * mm, c["mag_thk"] * mm, c["mag_space"] * mm
+        along_y = c["bot_axis"] == "y"
+        # "fwd" points from the start of the row toward the far end; the row starts at +y (coil 1) or at -x (coil 2)
+        fwd = np.array([0.0, -1.0, 0.0]) if along_y else np.array([1.0, 0.0, 0.0])
+        unit = {"up": np.array([0, 0, 1.0]), "down": np.array([0, 0, -1.0]), "fwd": fwd, "back": -fwd}
+        z_c = self.z_top + c["mag_gap"] * mm + 0.5 * T
+        self.mag_half = np.array([W / 2, L / 2, T / 2]) if along_y else np.array([L / 2, W / 2, T / 2])
+        self.mag_off, self.mag_j, self.mag_dirs = [], [], dirs[:n]
+        for k in range(n):
+            off = fwd * (k - (n - 1) / 2) * (L + S)      # first block at the start of the row
+            self.mag_off.append(np.array([off[0], off[1], z_c]))
+            self.mag_j.append(unit[dirs[k]] * c["mag_br"])
+        self.mag_off, self.mag_j = np.array(self.mag_off), np.array(self.mag_j)
+        na, nc, nt = c["mag_cells"]
+        counts = (nc, na, nt) if along_y else (na, nc, nt)
+        g = [self.mag_half[i] * (2 * (np.arange(nn) + 0.5) / nn - 1) for i, nn in enumerate(counts)]
+        cx, cy, cz = [v.ravel() for v in np.meshgrid(*g, indexing="ij")]
+        self.cloud = np.stack([cx, cy, cz], axis=1)
+        self.cell_v = 8 * np.prod(self.mag_half) / self.cloud.shape[0]
+        self.bot_mass_kg = c["mag_density"] * 8 * np.prod(self.mag_half) * n
+
+    def magnet_field(self, x, y, z, bot_pos, real=True, image=True):
+        """Field of the bot blocks (real=True) and of their images in the plate (image=True)."""
+        x, y, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), np.asarray(z, float))
+        bx = np.zeros(x.shape); by = np.zeros_like(bx); bz = np.zeros_like(bx)
+        for off, j in zip(self.mag_off, self.mag_j):
+            if real:
+                u, v, w = cuboid_b(x, y, z, (bot_pos[0] + off[0], bot_pos[1] + off[1], off[2]), self.mag_half, j)
+                bx += u; by += v; bz += w
+            if image and self.has_plate:  # mirror image: z mirrored, horizontal magnetisation reversed
+                ji = self.plate_R * np.array([-j[0], -j[1], j[2]])
+                u, v, w = cuboid_b(x, y, z, (bot_pos[0] + off[0], bot_pos[1] + off[1], 2 * self.z_plate - off[2]), self.mag_half, ji)
+                bx += u; by += v; bz += w
+        return bx, by, bz
+
+    def magnet_axis_field(self, bot_pos):
+        if not self.has_core:
+            return None
+        nd = self.core_z.size
+        out = np.zeros(self.nc * nd)
+        for cc in range(self.nc):
+            out[cc * nd:(cc + 1) * nd] = self.magnet_field(np.full(nd, self.centres[cc, 0]), np.full(nd, self.centres[cc, 1]),
+                                                           self.core_z, bot_pos)[2]
+        return out
+
+    def inside_magnet(self, x, y, z, bot_pos, margin=0.5e-3):
+        inside = np.zeros(np.broadcast(x, y, z).shape, bool)
+        for off in self.mag_off:
+            inside |= ((np.abs(x - bot_pos[0] - off[0]) < self.mag_half[0] + margin) &
+                       (np.abs(y - bot_pos[1] - off[1]) < self.mag_half[1] + margin) &
+                       (np.abs(z - off[2]) < self.mag_half[2] + margin))
+        return inside
+
+    def bot_unit_data(self, bot_pos, d=0.25e-3):
+        """Force on the bot [N] per 1 A in each coil (no cores), per unit magnetisation of each core disc,
+        and the magnets' axial field on the cores. Everything is linear, so any currents can be combined."""
+        pts, mom = [], []
+        for off, j in zip(self.mag_off, self.mag_j):
+            p = self.cloud + np.array([bot_pos[0] + off[0], bot_pos[1] + off[1], off[2]])
+            pts.append(p); mom.append(np.tile(j / MU0 * self.cell_v, (p.shape[0], 1)))
+        pts, mom = np.vstack(pts), np.vstack(mom)
+        shifts = [np.array(v) for v in ((d, 0, 0), (0, d, 0), (0, 0, d))]
+
+        def force_from(fn):
+            f = np.zeros(3)
+            for ax, s in enumerate(shifts):
+                bp = np.array(fn(*(pts + s).T)).T
+                bm = np.array(fn(*(pts - s).T)).T
+                f[ax] = np.sum(mom * (bp - bm)) / (2 * d)
+            return f
+
+        f_coil = np.array([force_from(lambda x, y, z, j=j: self.coil_field(j, x, y, z, 1.0)) for j in range(self.nc)])
+        f_img = force_from(lambda x, y, z: self.magnet_field(x, y, z, bot_pos, real=False)) if self.has_plate else np.zeros(3)
+        f_disc, b_axis = None, None
+        if self.has_core:
+            nd = self.core_z.size
+            f_disc = np.array([force_from(lambda x, y, z, m=m, l=l: self.disc_field(m, l, x, y, z, 1.0))
+                               for m in range(self.nc) for l in range(nd)])
+            b_axis = self.magnet_axis_field(bot_pos)
+        return {"f_coil": f_coil, "f_disc": f_disc, "b_axis": b_axis, "f_img": f_img}
+
+    def bot_force(self, unit, currents):
+        """(force [N] (3), core magnetisation) for coil currents, from bot_unit_data()."""
+        currents = np.asarray(currents, float)
+        f = currents @ unit["f_coil"] + unit["f_img"]
+        mc = None
+        if self.has_core:
+            mc = self.solve_cores(currents, b_mag_axis=unit["b_axis"])
+            f = f + mc.ravel() @ unit["f_disc"]
+        return f, mc
+
+    def path_study(self, i_drive=None, step=None, s_start=None, s_end=None):
+        """Bot centre moved along +x over the coil row. At each step every coil whose current helps the forward
+        push is switched on at +-i_drive (sign that pushes forward); the force is then solved with all of them on.
+        Default travel: from the centre of coil 3 to the centre of coil n-2 (the array stays over coils)."""
+        c = self.cfg
+        i_drive = c["drive_current"] if i_drive is None else i_drive
+        step = (c["path_step"] if step is None else step) * 1e-3
+        s0 = self.centres[min(2, self.nc - 1), 0] if s_start is None else s_start
+        s1 = self.centres[max(self.nc - 3, 0), 0] if s_end is None else s_end
+        s = np.arange(s0, s1 + 1e-9, step)
+        res = {k: [] for k in ("s", "f_fwd", "f_side", "f_down", "cog_fwd", "cog_down", "coils", "power")}
+        for si in s:
+            pos = np.array([si, 0.0])
+            u = self.bot_unit_data(pos)
+            f0, _ = self.bot_force(u, np.zeros(self.nc))
+            gains = []
+            for j in range(self.nc):
+                cur = np.zeros(self.nc); cur[j] = i_drive
+                fj, _ = self.bot_force(u, cur)
+                gains.append((fj - f0)[0])
+            gains = np.array(gains)
+            use = np.abs(gains) > 0.02 * np.max(np.abs(gains))
+            cur = np.where(use, np.sign(gains) * i_drive, 0.0)
+            f, _ = self.bot_force(u, cur)
+            res["s"].append(si - s0); res["f_fwd"].append(f[0]); res["f_side"].append(f[1])
+            res["f_down"].append(-f[2]); res["cog_fwd"].append(f0[0]); res["cog_down"].append(-f0[2])
+            res["coils"].append(cur.tolist()); res["power"].append(float(np.sum(cur ** 2) * self.r20))
+        return {k: np.array(v) for k, v in res.items()}
+
+    def plate_flux_density(self, currents=None, m_core=None, bot_pos=None, n_rho=8, n_phi=12):
+        """Estimated flux density [T] in the plate around each coil: the flux entering the plate inside radius r
+        spreads out radially through the plate cross-section 2 pi r t. Checked at the core edge and at r_out;
+        the larger value is returned. Above about 1.5 T the plate saturates and the image model overstates it."""
+        if not self.has_plate:
+            return np.zeros(self.nc)
+        currents = self.currents if currents is None else currents
+        z = self.z_plate + 1e-4
+        t = self.cfg["plate_t"] * 1e-3
+        ph = (np.arange(n_phi) + 0.5) * 2 * np.pi / n_phi
+        radii = [self.core_r, self.r_out] if self.has_core else [self.r_in, self.r_out]
+        out = np.zeros(self.nc)
+        for i in range(self.nc):
+            flux, r_prev, best = 0.0, 0.0, 0.0
+            for rad in radii:
+                rr = r_prev + (rad - r_prev) * (np.arange(n_rho) + 0.5) / n_rho
+                R, PH = np.meshgrid(rr, ph, indexing="ij")
+                bz = self.field(self.centres[i, 0] + R * np.cos(PH), self.centres[i, 1] + R * np.sin(PH), np.full_like(R, z),
+                                currents, m_core, bot_pos)[2]
+                flux += np.sum(bz * R) * ((rad - r_prev) / n_rho) * (2 * np.pi / n_phi)
+                best = max(best, abs(flux) / (2 * np.pi * rad * t))
+                r_prev = rad
+            out[i] = best
+        return out
+
+    def motion(self, path, dt=1e-3, t_max=10.0):
+        """Bot released at rest at the start coil, pushed by the path force with all helpful coils on.
+        m a = F_fwd - mu (m g + F_down) while moving; it stays put while |F_fwd| is below the friction limit."""
+        m, mu, g = self.cfg["moved_mass"], self.cfg["mu_roll"], 9.81
+        s_end = path["s"][-1]
+        t, s, v, ts, ss, vs = 0.0, 0.0, 0.0, [0.0], [0.0], [0.0]
+        stalled = False
+        while t < t_max and s < s_end:
+            f = np.interp(s, path["s"], path["f_fwd"])
+            fric = mu * max(m * g + np.interp(s, path["s"], path["f_down"]), 0.0)
+            if v <= 1e-9 and f <= fric:
+                stalled = True
+                break
+            a = (f - fric * np.sign(v if v > 1e-9 else 1.0)) / m
+            v = max(v + a * dt, 0.0)
+            s += v * dt; t += dt
+            ts.append(t); ss.append(min(s, s_end)); vs.append(v)
+        return {"t": np.array(ts), "s": np.array(ss), "v": np.array(vs), "stalled": stalled, "reached": s >= s_end}
+
+    def field(self, x, y, z, currents=None, m_core=None, bot_pos=None):
+        """Total (Bx, By, Bz) [T] at points from coils, cores and (if bot_pos) the bot magnets."""
+        currents = self.currents if currents is None else currents
+        x, y, z = (np.asarray(v, float) for v in np.broadcast_arrays(x, y, z))
+        bx = np.zeros_like(x); by = np.zeros_like(x); bz = np.zeros_like(x)
+        for j in range(self.nc):
+            if currents[j] != 0:
+                fx, fy, fz = self.coil_field(j, x, y, z, currents[j])
+                bx += fx; by += fy; bz += fz
+        if m_core is not None:
+            for m in range(self.nc):
+                for l in range(self.core_z.size):
+                    if m_core[m, l] != 0:
+                        fx, fy, fz = self.disc_field(m, l, x, y, z, m_core[m, l])
+                        bx += fx; by += fy; bz += fz
+        if bot_pos is not None and self.has_bot:
+            fx, fy, fz = self.magnet_field(x, y, z, bot_pos)
+            bx += fx; by += fy; bz += fz
+        return bx, by, bz
+
+    def flux_through(self, i, currents, m_core, n_rho=8, n_phi=12):
+        """Flux linkage [Wb-turns] of coil i from coils and cores (not the bot). Mutual terms only."""
+        total = 0.0
+        ph = (np.arange(n_phi) + 0.5) * 2 * np.pi / n_phi
+        for a, zl in zip(self.loop_r, self.loop_z):
+            edges = [0.0, a]
+            if self.has_core and self.core_r < a:
+                edges = [0.0, self.core_r, a]
+            for r0, r1 in zip(edges[:-1], edges[1:]):
+                rr = r0 + (r1 - r0) * (np.arange(n_rho) + 0.5) / n_rho
+                R, PH = np.meshgrid(rr, ph, indexing="ij")
+                x = self.centres[i, 0] + R * np.cos(PH)
+                y = self.centres[i, 1] + R * np.sin(PH)
+                bz = self.field(x, y, np.full_like(x, zl), currents, m_core)[2]
+                total += np.sum(bz * R) * ((r1 - r0) / n_rho) * (2 * np.pi / n_phi) * self.turns_per_loop
+        return total
+
+
+# ---------------------------------------------------------------------------
+# Command line: python line_field.py [config.json]   (JSON from the simulator page's "Copy config" box)
+# ---------------------------------------------------------------------------
+MILESTONE_05 = {      # wound coil (3 mm flange, about 165 turns) and 25 ferrite plates in 5 Halbach blocks
+    "flange": 3.0, "turns": 165, "mag_pattern": "halbach_down", "mag_n": 5, "mag_len": 30.0, "mag_wid": 20.0, "mag_thk": 30.0,
+    "path_from": 3, "path_to": 8, "bot_mass": 1.0, "payload": 2.0,
+}
+
+
+def main():
+    cfg = dict(MILESTONE_05)
+    if len(sys.argv) > 1:
+        with open(sys.argv[1]) as fh:
+            cfg.update(json.load(fh))
+    self_checks()
+    p = Platform(cfg)
+    p.cfg["moved_mass"] = p.cfg["bot_mass"] + p.cfg["payload"] + p.bot_mass_kg
+    a, b = int(p.cfg["path_from"]) - 1, int(p.cfg["path_to"]) - 1
+    path = p.path_study(s_start=p.centres[a, 0], s_end=p.centres[b, 0])
+    need = p.cfg["mu_roll"] * np.maximum(p.cfg["moved_mass"] * 9.81 + path["f_down"], 0)
+    mo = p.motion(path)
+    print(f"coil: {p.r20:.3f} ohm, {p.l_wheeler * 1e3:.3f} mH (air core), winding diameter {2e3 * p.r_out:.1f} mm")
+    print(f"moved mass {p.cfg['moved_mass']:.2f} kg, drive {p.cfg['drive_current']:.1f} A. {p.plate_sat_note}")
+    print(f"push: weakest {path['f_fwd'].min():.2f} N, mean {path['f_fwd'].mean():.2f} N; needed up to {need.max():.2f} N; down pull up to {path['f_down'].max():.1f} N")
+    print(f"coil {a + 1} to coil {b + 1}: " + (f"{mo['t'][-1]:.2f} s, top speed {mo['v'].max():.2f} m/s" if mo["reached"] else f"stalls at {mo['s'][-1] * 1e3:.0f} mm"))
+
+
+if __name__ == "__main__":
+    main()

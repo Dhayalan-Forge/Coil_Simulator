@@ -1,16 +1,17 @@
-/* 5-coil plus platform with a magnet-array bot: the same physics and the same config keys as plus_field.py.
-   Lengths in the config are mm, currents in A, Br in T; everything inside is SI. */
+/* Milestone 0.5 model: a straight row of coils (default 10) and a bot carrying a row of block magnets along it.
+   Same physics and config keys as line_field.py. Lengths in the config are mm, currents A, Br T; everything inside is SI.
+   Coils sit at x = (k - (n-1)/2) * pitch, y = 0. The bot travels along +x on the centre line. */
 (function (root) {
   const MU0 = 4e-7 * Math.PI, RHO_CU = 1.72e-8, MS = 1.5 / MU0;
   const DEFAULTS = {
-    body_w: 50, body_h: 20, flange: 2, bore_d: 10, wire_d: 0.8, enamel: 0.05, turns: 350, pitch: 100,
-    currents: [0, 0, 2, 0, 0], core: true, core_d: 10, core_len: 20, core_mu_r: 1000,
-    plane_gap: 3.5, section: "column", map_half: 150, map_n: 121, n_r: 6, n_z: 6,
-    bot: true, bot_axis: "y", bot_x: 0, bot_y: 50, mag_gap: 7, mag_n: 4, mag_len: 25, mag_wid: 25, mag_thk: 10,
-    mag_space: 0, mag_br: 0.39, mag_pattern: "halbach_down", mag_dirs: ["down", "back", "up", "fwd"],
-    drive_current: 3, path_step: 4, mag_cells: [4, 4, 2],
+    n_coils: 10, body_w: 30, body_h: 20, flange: 3, bore_d: 10, wire_d: 0.8, enamel: 0.05, turns: 165, pitch: 32,
+    currents: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], core: true, core_d: 10, core_len: 20, core_mu_r: 1000,
+    n_r: 6, n_z: 6,
+    bot: true, bot_axis: "x", bot_x: -80, bot_y: 0, mag_gap: 5, mag_n: 5, mag_len: 30, mag_wid: 20, mag_thk: 30,
+    mag_space: 0, mag_br: 0.39, mag_density: 4900, mag_pattern: "halbach_down", mag_dirs: ["down", "back", "up", "fwd", "down"],
+    mag_cells: [4, 4, 2], drive_current: 3, path_step: 2, path_from: 3, path_to: 8,
     plate: true, plate_t: 0.5, plate_mu_r: 500, plate_gap: 0, plate_saturation: true, plate_bsat: 1.5,
-    moved_mass: 2, mu_roll: 0.05
+    bot_mass: 1, payload: 2, mu_roll: 0.05, plane_gap: 2.5
   };
   const PATTERNS = {
     halbach_down: ["down", "back", "up", "fwd"],
@@ -66,45 +67,36 @@
     if (jv[1]) cuboidZ(Z, X, Y, h[2], h[0], h[1], jv[1], acc, 2, 0, 1);
   }
 
-  function solveLinear(A, b) {
-    const n = b.length, M = A.map((r, i) => [...r, b[i]]);
-    for (let k = 0; k < n; k++) {
-      let p = k; for (let i = k + 1; i < n; i++) if (Math.abs(M[i][k]) > Math.abs(M[p][k])) p = i;
-      [M[k], M[p]] = [M[p], M[k]];
-      for (let i = k + 1; i < n; i++) {
-        const f = M[i][k] / M[k][k]; if (!f) continue;
-        for (let j = k; j <= n; j++) M[i][j] -= f * M[k][j];
-      }
+
+  // Cholesky factor of a symmetric positive definite matrix (row-major Float64Array, lower triangle)
+  function cholesky(A, n) {
+    const L = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+      let s = A[i * n + j]; const ri = i * n, rj = j * n;
+      for (let k = 0; k < j; k++) s -= L[ri + k] * L[rj + k];
+      L[ri + j] = i === j ? Math.sqrt(s) : s / L[rj + j];
     }
-    const x = new Array(n).fill(0);
-    for (let i = n - 1; i >= 0; i--) { let s = M[i][n]; for (let j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / M[i][i]; }
-    return x;
+    return L;
   }
-  function luFactor(A) {
-    const n = A.length, LU = A.map(r => r.slice()), piv = [...Array(n).keys()];
-    for (let k = 0; k < n; k++) {
-      let p = k; for (let i = k + 1; i < n; i++) if (Math.abs(LU[i][k]) > Math.abs(LU[p][k])) p = i;
-      [LU[k], LU[p]] = [LU[p], LU[k]]; [piv[k], piv[p]] = [piv[p], piv[k]];
-      for (let i = k + 1; i < n; i++) {
-        const f = (LU[i][k] /= LU[k][k]); if (!f) continue;
-        const ri = LU[i], rk = LU[k]; for (let j = k + 1; j < n; j++) ri[j] -= f * rk[j];
-      }
-    }
-    return {LU, piv};
-  }
-  function luSolve({LU, piv}, b) {
-    const n = b.length, y = piv.map(i => b[i]);
-    for (let i = 0; i < n; i++) { let s = y[i]; const r = LU[i]; for (let j = 0; j < i; j++) s -= r[j] * y[j]; y[i] = s; }
-    for (let i = n - 1; i >= 0; i--) { let s = y[i]; const r = LU[i]; for (let j = i + 1; j < n; j++) s -= r[j] * y[j]; y[i] = s / r[i]; }
+  function cholSolve(L, n, b) {
+    const y = Float64Array.from(b);
+    for (let i = 0; i < n; i++) { let s = y[i]; const r = i * n; for (let k = 0; k < i; k++) s -= L[r + k] * y[k]; y[i] = s / L[r + i]; }
+    for (let i = n - 1; i >= 0; i--) { const v = y[i] /= L[i * n + i]; const r = i * n; for (let k = 0; k < i; k++) y[k] -= L[r + k] * v; }
     return y;
   }
+
+  // forces per ampere etc. depend only on the bot-to-coil distance, so they are cached between Platform objects
+  let unitCache = {key: "", map: new Map()};
+  const tmp = [0, 0];
 
   function Platform(cfgIn) {
     const c = Object.assign({}, DEFAULTS, cfgIn || {}), mm = 1e-3;
     this.cfg = c;
+    const nc = this.nc = c.n_coils | 0;
+    if (nc < 3) throw new Error("The row needs at least 3 coils.");
     const P = this.pitch = c.pitch * mm;
-    this.centres = [[0, P], [-P, 0], [0, 0], [P, 0], [0, -P]];
-    this.currents = c.currents.map(Number);
+    this.xc = Array.from({length: nc}, (_, k) => (k - (nc - 1) / 2) * P);
+    this.currents = Array.from({length: nc}, (_, k) => Number((c.currents || [])[k]) || 0);
     this.body_w = c.body_w * mm; this.body_h = c.body_h * mm; this.flange = c.flange * mm;
     this.win_h = this.body_h - 2 * this.flange;
     if (!(this.win_h > 0)) throw new Error("Body height must be larger than two flanges.");
@@ -128,7 +120,6 @@
       const mu = c.plate_mu_r, t = c.plate_t * mm, k = 1 / Math.max(this.r_out, 1e-4);
       this.plate_R_lin = (mu * mu - 1) * Math.sinh(k * t) / ((mu * mu + 1) * Math.sinh(k * t) + 2 * mu * Math.cosh(k * t));
     }
-
     const nr = c.n_r | 0, nz = c.n_z | 0, dr = (this.r_out - this.r_in) / nr, dz = this.win_h / nz;
     this.loop_r = []; this.loop_z = [];
     for (let i = 0; i < nr; i++) for (let j = 0; j < nz; j++) {
@@ -136,340 +127,318 @@
     }
     this.turns_per_loop = this.n / this.loop_r.length;
 
-    this.has_core = !!c.core;
-    this.core_z = [];
+    this.has_core = !!c.core; this.core_z = []; this.nd = 0;
     if (this.has_core) {
       this.core_r = 0.5 * c.core_d * mm;
-      const L = Math.min(c.core_len * mm, this.body_h), nd = Math.max(1, Math.round(L / 1e-3));
+      const L = Math.min(c.core_len * mm, this.body_h), nd = this.nd = Math.max(1, Math.round(L / 1e-3));
       this.dz_core = L / nd;
       for (let k = 0; k < nd; k++) this.core_z.push(this.z_top - L + this.dz_core * (k + 0.5));
       this.chi = c.core_mu_r - 1;
       this._coreMatrix();
-      this.bc_real = []; this.bc_img = [];
-      const acc = [0, 0, 0];
-      for (let j = 0; j < 5; j++) {
-        const row = [], rowI = [];
-        for (let cc = 0; cc < 5; cc++) for (let k = 0; k < nd; k++) {
-          this.plate_R = 0; acc[0] = acc[1] = acc[2] = 0;
-          this._addCoil(j, 1, this.centres[cc][0], this.centres[cc][1], this.core_z[k], acc);
-          const real = acc[2]; row.push(real);
-          if (this.has_plate) {
-            this.plate_R = 1; acc[0] = acc[1] = acc[2] = 0;
-            this._addCoil(j, 1, this.centres[cc][0], this.centres[cc][1], this.core_z[k], acc);
-            rowI.push(acc[2] - real);
-          } else rowI.push(0);
-        }
-        this.bc_real.push(row); this.bc_img.push(rowI);
-      }
     }
     this._setPlateR(this.plate_R_lin);
+    this.has_bot = !!c.bot;
     this.plate_sat_note = "";
     if (this.has_plate && c.plate_saturation) this._saturatePlate();
-    this.has_bot = !!c.bot;
-    this.bot_pos = null;
-    if (this.has_bot) { this._setupBot(); this.bot_pos = [c.bot_x * mm, c.bot_y * mm]; }
+    this.bot_pos = null; this.bot_mass_kg = 0;
+    if (this.has_bot) { this._setupBot(); this.bot_pos = [c.bot_x * mm, 0]; }
+    this.moved_mass = c.bot_mass + c.payload + this.bot_mass_kg;
     this.m_core = this.solveCores(this.currents, this.bot_pos);
   }
+  const proto = Platform.prototype;
 
-  const tmp = [0, 0];
-  Platform.prototype._addCoil = function (j, I, x, y, z, acc) {
-    const dx = x - this.centres[j][0], dy = y - this.centres[j][1], rho = Math.hypot(dx, dy);
-    const ct = rho > 1e-12 ? dx / rho : 0, st = rho > 1e-12 ? dy / rho : 0, il = I * this.turns_per_loop;
+  // ----- field of one coil or one core disc at horizontal distance rho: adds [B_rho, B_z] -----
+  proto._coilRZ = function (rho, z, I, R, out) {
+    const il = I * this.turns_per_loop; let r = 0, b = 0;
     for (let k = 0; k < this.loop_r.length; k++) {
-      loopB(rho, z - this.loop_z[k], this.loop_r[k], il, tmp);
-      acc[0] += tmp[0] * ct; acc[1] += tmp[0] * st; acc[2] += tmp[1];
-      if (this.has_plate && this.plate_R) {
-        loopB(rho, z - (2 * this.z_plate - this.loop_z[k]), this.loop_r[k], this.plate_R * il, tmp);
-        acc[0] += tmp[0] * ct; acc[1] += tmp[0] * st; acc[2] += tmp[1];
-      }
+      loopB(rho, z - this.loop_z[k], this.loop_r[k], il, tmp); r += tmp[0]; b += tmp[1];
+      if (R) { loopB(rho, z - (2 * this.z_plate - this.loop_z[k]), this.loop_r[k], R * il, tmp); r += tmp[0]; b += tmp[1]; }
     }
+    out[0] = r; out[1] = b; return out;
   };
-  Platform.prototype._addDisc = function (m, l, mag, x, y, z, acc) {
-    const dx = x - this.centres[m][0], dy = y - this.centres[m][1], rho = Math.hypot(dx, dy);
-    const ct = rho > 1e-12 ? dx / rho : 0, st = rho > 1e-12 ? dy / rho : 0;
-    loopB(rho, z - this.core_z[l], this.core_r, mag * this.dz_core, tmp);
-    acc[0] += tmp[0] * ct; acc[1] += tmp[0] * st; acc[2] += tmp[1];
-    if (this.has_plate && this.plate_R) {
-      loopB(rho, z - (2 * this.z_plate - this.core_z[l]), this.core_r, this.plate_R * mag * this.dz_core, tmp);
-      acc[0] += tmp[0] * ct; acc[1] += tmp[0] * st; acc[2] += tmp[1];
-    }
-  };
-  Platform.prototype._addCore = function (m, mag, x, y, z, acc) {
-    for (let l = 0; l < this.core_z.length; l++) if (mag[l]) this._addDisc(m, l, mag[l], x, y, z, acc);
+  proto._discRZ = function (l, rho, z, mag, R, out) {
+    const i = mag * this.dz_core;
+    loopB(rho, z - this.core_z[l], this.core_r, i, tmp); let r = tmp[0], b = tmp[1];
+    if (R) { loopB(rho, z - (2 * this.z_plate - this.core_z[l]), this.core_r, R * i, tmp); r += tmp[0]; b += tmp[1]; }
+    out[0] = r; out[1] = b; return out;
   };
 
-  Platform.prototype._coreMatrix = function () {
-    const nd = this.core_z.length, G = [], Gi = [];
-    for (let c = 0; c < 5; c++) for (let k = 0; k < nd; k++) {
-      const row = new Array(5 * nd), rowI = new Array(5 * nd).fill(0);
-      for (let m = 0; m < 5; m++) {
-        const d = Math.hypot(this.centres[c][0] - this.centres[m][0], this.centres[c][1] - this.centres[m][1]);
+  // couplings depend only on how many pitches apart two coils are
+  proto._coreMatrix = function () {
+    const nd = this.nd, nc = this.nc, o = [0, 0];
+    this.gReal = []; this.gImg = []; this.bReal = []; this.bImg = [];
+    for (let d = 0; d < nc; d++) {
+      const rho = d * this.pitch, g = new Float64Array(nd * nd), gi = new Float64Array(nd * nd), b = new Float64Array(nd), bi = new Float64Array(nd);
+      for (let k = 0; k < nd; k++) {
         for (let l = 0; l < nd; l++) {
-          row[m * nd + l] = loopB(d, this.core_z[k] - this.core_z[l], this.core_r, this.dz_core, tmp)[1];
-          if (this.has_plate) rowI[m * nd + l] = loopB(d, this.core_z[k] - (2 * this.z_plate - this.core_z[l]), this.core_r, this.dz_core, tmp)[1];
+          g[k * nd + l] = loopB(rho, this.core_z[k] - this.core_z[l], this.core_r, this.dz_core, tmp)[1];
+          if (this.has_plate) gi[k * nd + l] = loopB(rho, this.core_z[k] - (2 * this.z_plate - this.core_z[l]), this.core_r, this.dz_core, tmp)[1];
         }
+        b[k] = this._coilRZ(rho, this.core_z[k], 1, 0, o)[1];
+        if (this.has_plate) bi[k] = this._coilRZ(rho, this.core_z[k], 1, 1, o)[1] - b[k];
       }
-      G.push(row); Gi.push(rowI);
+      this.gReal.push(g); this.gImg.push(gi); this.bReal.push(b); this.bImg.push(bi);
     }
-    this.G_real = G; this.G_img = Gi;
   };
-  Platform.prototype._setPlateR = function (R) {
-    this.plate_R = this.has_plate ? R : 0;
+  proto._setPlateR = function (R) {
+    const r = this.plate_R = this.has_plate ? R : 0;
     if (!this.has_core) return;
-    const r = this.plate_R;
-    this.G = this.G_real.map((row, i) => row.map((g, j) => g + r * this.G_img[i][j]));
-    this.lu = luFactor(this.G.map((row, i) => row.map((g, j) => (i === j ? 1 + this.chi : 0) - this.chi * g / MU0)));
-    this.bc_unit = this.bc_real.map((row, j) => row.map((v, i) => v + r * this.bc_img[j][i]));
+    const nd = this.nd, nc = this.nc, N = nc * nd, G = this.G = new Float64Array(N * N);
+    for (let a = 0; a < nc; a++) for (let b = 0; b < nc; b++) {
+      const g = this.gReal[Math.abs(a - b)], gi = this.gImg[Math.abs(a - b)];
+      for (let k = 0; k < nd; k++) for (let l = 0; l < nd; l++) G[(a * nd + k) * N + b * nd + l] = (g[k * nd + l] + r * gi[k * nd + l]) / MU0;
+    }
+    this.bUnit = this.bReal.map((v, d) => v.map((x, k) => x + r * this.bImg[d][k]));
   };
-  // thin plate saturates near the cores: cut the image strength until the plate flux density at the reference
-  // current (drive current, or the largest entered current, in one coil) is at most plate_bsat
-  Platform.prototype._saturatePlate = function () {
+  // thin plate saturates near the cores: cut the image strength until the plate flux density under a coil at the
+  // reference current is at most plate_bsat
+  proto._saturatePlate = function () {
     const c = this.cfg, iRef = Math.max(c.bot ? Math.abs(c.drive_current) : 0, ...this.currents.map(Math.abs), 1e-6);
-    const cur = [0, 0, iRef, 0, 0];
+    const mid = this.nc >> 1, cur = new Array(this.nc).fill(0); cur[mid] = iRef;
     let r = this.plate_R_lin, b = 0;
     for (let it = 0; it < 12; it++) {
       this._setPlateR(r);
-      b = this.plateFluxDensity(cur, this.solveCores(cur, null), null)[2];
+      b = this.plateFluxDensity(cur, this.solveCores(cur, null), null, mid);
       const target = b > c.plate_bsat ? this.plate_R_lin * Math.min(1, c.plate_bsat / Math.max(b, 1e-12)) : this.plate_R_lin;
       if (b <= c.plate_bsat * 1.01 && r >= target - 1e-3) break;
       r = 0.5 * r + 0.5 * Math.min(target, r * c.plate_bsat / b);
     }
     this._setPlateR(r);
-    this.plate_b_ref = b; this.plate_i_ref = iRef;
     if (r < this.plate_R_lin - 1e-3) this.plate_sat_note = `plate saturates at ${iRef.toFixed(1)} A: image strength cut from ${this.plate_R_lin.toFixed(2)} to ${r.toFixed(2)}`;
   };
-  Platform.prototype.plateFluxDensity = function (currents, mcore, botPos, nRho, nPhi) {
-    if (!this.has_plate) return [0, 0, 0, 0, 0];
-    nRho = nRho || 8; nPhi = nPhi || 12;
-    const z = this.z_plate + 1e-4, t = this.cfg.plate_t * 1e-3;
-    const radii = this.has_core ? [this.core_r, this.r_out] : [this.r_in, this.r_out];
-    return this.centres.map(([cx, cy]) => {
-      let flux = 0, rPrev = 0, best = 0;
-      for (const rad of radii) {
-        for (let ir = 0; ir < nRho; ir++) {
-          const r = rPrev + (rad - rPrev) * (ir + 0.5) / nRho;
-          for (let ip = 0; ip < nPhi; ip++) {
-            const ph = (ip + 0.5) * 2 * Math.PI / nPhi;
-            flux += this.field(cx + r * Math.cos(ph), cy + r * Math.sin(ph), z, currents, mcore, botPos)[2] * r * ((rad - rPrev) / nRho) * (2 * Math.PI / nPhi);
-          }
+  // flux entering the plate inside radius r under coil i spreads out through the cross-section 2 pi r t
+  proto.plateFluxDensity = function (currents, mcore, botPos, i) {
+    if (!this.has_plate) return 0;
+    const nRho = 8, nPhi = 12, z = this.z_plate + 1e-4, t = this.cfg.plate_t * 1e-3;
+    let flux = 0, rPrev = 0, best = 0;
+    for (const rad of [this.has_core ? this.core_r : this.r_in, this.r_out]) {
+      for (let ir = 0; ir < nRho; ir++) {
+        const r = rPrev + (rad - rPrev) * (ir + 0.5) / nRho;
+        for (let ip = 0; ip < nPhi; ip++) {
+          const ph = (ip + 0.5) * 2 * Math.PI / nPhi;
+          flux += this.field(this.xc[i] + r * Math.cos(ph), r * Math.sin(ph), z, currents, mcore, botPos)[2] * r * ((rad - rPrev) / nRho) * (2 * Math.PI / nPhi);
         }
-        best = Math.max(best, Math.abs(flux) / (2 * Math.PI * rad * t));
-        rPrev = rad;
       }
-      return best;
-    });
+      best = Math.max(best, Math.abs(flux) / (2 * Math.PI * rad * t)); rPrev = rad;
+    }
+    return best;
   };
 
-  Platform.prototype.solveCores = function (currents, botPos, bMagAxis) {
-    if (!this.has_core) return null;
-    const nd = this.core_z.length, N = 5 * nd, bext = new Array(N).fill(0);
-    for (let j = 0; j < 5; j++) if (currents[j]) { const r = this.bc_unit[j]; for (let i = 0; i < N; i++) bext[i] += currents[j] * r[i]; }
-    if (!bMagAxis && botPos && this.has_bot) bMagAxis = this.magnetAxisField(botPos);
-    if (bMagAxis) for (let i = 0; i < N; i++) bext[i] += bMagAxis[i];
-    let m = luSolve(this.lu, bext.map(b => this.chi * b / MU0));
-    const hOf = (mv) => { const h = new Array(N); for (let i = 0; i < N; i++) { let gm = 0; const r = this.G[i]; for (let j = 0; j < N; j++) gm += r[j] * mv[j]; h[i] = (bext[i] + gm) / MU0 - mv[i]; } return h; };
-    let h = hOf(m);
-    if (Math.max(...h.map(v => this.chi * Math.abs(v) / MS)) > 0.05) {
-      let chiEff = new Array(N).fill(this.chi);
-      for (let it = 0; it < 80; it++) {
-        let maxChange = 0;
-        chiEff = chiEff.map((ce, i) => {
-          const cs = Math.abs(h[i]) > 1e-6 ? MS * Math.tanh(this.chi * h[i] / MS) / h[i] : this.chi;
-          const v = 0.5 * ce + 0.5 * cs; maxChange = Math.max(maxChange, Math.abs(v - ce) / ce); return v;
-        });
-        const A = this.G.map((row, i) => row.map((g, j) => (i === j ? 1 + chiEff[i] : 0) - chiEff[i] * g / MU0));
-        m = solveLinear(A, bext.map((b, i) => chiEff[i] * b / MU0));
-        h = hOf(m);
-        if (maxChange < 1e-7) break;
+  /* Core magnetisation: m = MS tanh(chi H / MS), H = (B_ext + G m)/mu0 - m, all discs together.
+     Written as H(m) = (MS/chi) atanh(m/MS) it has a symmetric positive definite Jacobian, so Newton converges safely.
+     `warm` = {m, L} from a nearby state reuses its factorisation. */
+  proto._solve = function (bext, warm) {
+    const N = bext.length, G = this.G, chi = this.chi, u = new Float64Array(N), q = new Float64Array(N), be = new Float64Array(N);
+    for (let i = 0; i < N; i++) be[i] = bext[i] / (MU0 * MS);
+    if (warm) u.set(warm.u);
+    const residual = () => {
+      let worst = 0;
+      for (let i = 0; i < N; i++) { let s = be[i] - u[i] - Math.atanh(u[i]) / chi; const r = i * N; for (let j = 0; j < N; j++) s += G[r + j] * u[j]; q[i] = s; worst = Math.max(worst, Math.abs(s)); }
+      return worst;
+    };
+    let L = warm ? warm.L : null, err = residual(), chord = 0;
+    for (let it = 0; it < 60 && err > 1e-10; it++) {
+      if (!L || chord > 12) {
+        const A = new Float64Array(N * N);
+        for (let i = 0; i < N * N; i++) A[i] = -G[i];
+        for (let i = 0; i < N; i++) A[i * N + i] += 1 + 1 / (chi * (1 - u[i] * u[i]));
+        L = cholesky(A, N); chord = 0;
       }
+      const d = cholSolve(L, N, q); let step = 1;
+      for (let i = 0; i < N; i++) { const lim = d[i] > 0 ? (1 - u[i]) / d[i] : d[i] < 0 ? (-1 - u[i]) / d[i] : Infinity; step = Math.min(step, 0.9 * lim); }
+      for (let i = 0; i < N; i++) u[i] += step * d[i];
+      const e2 = residual();
+      if (e2 > 0.3 * err || step < 1) L = null;
+      err = e2; chord++;
     }
-    const out = []; for (let c = 0; c < 5; c++) out.push(m.slice(c * nd, (c + 1) * nd));
-    return out;
+    return {u, L};
+  };
+  proto._bext = function (currents, bAxis) {
+    const nd = this.nd, nc = this.nc, b = new Float64Array(nc * nd);
+    for (let j = 0; j < nc; j++) if (currents[j]) for (let c = 0; c < nc; c++) { const v = this.bUnit[Math.abs(c - j)]; for (let k = 0; k < nd; k++) b[c * nd + k] += currents[j] * v[k]; }
+    if (bAxis) for (let i = 0; i < b.length; i++) b[i] += bAxis[i];
+    return b;
+  };
+  proto._toM = function (sol) { return Array.from({length: this.nc}, (_, c) => Array.from(sol.u.subarray(c * this.nd, (c + 1) * this.nd), v => v * MS)); };
+  proto.solveCores = function (currents, botPos) {
+    if (!this.has_core) return null;
+    return this._toM(this._solve(this._bext(currents, botPos && this.has_bot ? this.magnetAxisField(botPos) : null)));
   };
 
   // ----- bot -----
-  Platform.prototype._setupBot = function () {
+  proto._setupBot = function () {
     const c = this.cfg, mm = 1e-3, n = c.mag_n | 0;
     const dirs = c.mag_pattern === "custom" ? c.mag_dirs.slice() : Array.from({length: n}, (_, k) => PATTERNS[c.mag_pattern][k % 4]);
-    if (dirs.length < n) throw new Error("mag_dirs needs one direction per block");
-    const L = c.mag_len * mm, W = c.mag_wid * mm, T = c.mag_thk * mm, S = c.mag_space * mm, alongY = c.bot_axis === "y";
-    const fwd = alongY ? [0, -1, 0] : [1, 0, 0];
-    const unit = {up: [0, 0, 1], down: [0, 0, -1], fwd, back: fwd.map(v => -v)};
+    if (dirs.length < n) throw new Error("Custom directions: enter one direction per block.");
+    const L = c.mag_len * mm, W = c.mag_wid * mm, T = c.mag_thk * mm, S = c.mag_space * mm;
+    const unit = {up: [0, 0, 1], down: [0, 0, -1], fwd: [1, 0, 0], back: [-1, 0, 0]};
     const zc = this.z_top + c.mag_gap * mm + 0.5 * T;
-    this.mag_half = alongY ? [W / 2, L / 2, T / 2] : [L / 2, W / 2, T / 2];
+    this.mag_half = [L / 2, W / 2, T / 2];
     this.mag_off = []; this.mag_j = []; this.mag_dirs = dirs.slice(0, n);
     for (let k = 0; k < n; k++) {
-      const s = (k - (n - 1) / 2) * (L + S);
-      this.mag_off.push([fwd[0] * s, fwd[1] * s, zc]);
-      const u = unit[dirs[k]]; if (!u) throw new Error("unknown direction " + dirs[k]);
+      this.mag_off.push([(k - (n - 1) / 2) * (L + S), 0, zc]);
+      const u = unit[dirs[k]]; if (!u) throw new Error("Unknown direction " + dirs[k] + ". Use up, down, fwd or back.");
       this.mag_j.push(u.map(v => v * c.mag_br));
     }
-    const [na, nc, nt] = c.mag_cells, counts = alongY ? [nc, na, nt] : [na, nc, nt];
-    const g = counts.map((nn, i) => Array.from({length: nn}, (_, q) => this.mag_half[i] * (2 * (q + 0.5) / nn - 1)));
+    this.row_len = n * L + (n - 1) * S;
+    const g = c.mag_cells.map((nn, i) => Array.from({length: nn}, (_, q) => this.mag_half[i] * (2 * (q + 0.5) / nn - 1)));
     this.cloud = [];
-    for (const x of g[0]) for (const y of g[1]) for (const z of g[2]) this.cloud.push([x, y, z]);
-    this.cell_v = 8 * this.mag_half[0] * this.mag_half[1] * this.mag_half[2] / this.cloud.length;
-    this.bot_mass_kg = 4900 * 8 * this.mag_half[0] * this.mag_half[1] * this.mag_half[2] * n;
+    for (const x of g[0]) for (const y of g[1]) for (const z of g[2]) if (y >= -1e-12) this.cloud.push([x, y, z, y > 1e-12 ? 2 : 1]); // left-right symmetric
+    this.cell_v = 8 * this.mag_half[0] * this.mag_half[1] * this.mag_half[2] / (c.mag_cells[0] * c.mag_cells[1] * c.mag_cells[2]);
+    this.bot_mass_kg = c.mag_density * 8 * this.mag_half[0] * this.mag_half[1] * this.mag_half[2] * n;
+    this.unitKey = JSON.stringify([this.plate_R, this.z_plate, this.loop_r, this.loop_z, this.n, this.has_core, this.core_r, this.core_z, this.mag_half, this.mag_off, this.mag_j, c.mag_cells]);
   };
-  Platform.prototype._addMagnets = function (pos, x, y, z, acc, real, image) {
-    real = real !== false; image = image !== false;
+  proto._addMagnets = function (px, x, y, z, acc, real, image) {
     for (let k = 0; k < this.mag_off.length; k++) {
-      const o = this.mag_off[k], j = this.mag_j[k];
-      if (real) cuboidB(x, y, z, pos[0] + o[0], pos[1] + o[1], o[2], this.mag_half, j, acc);
-      if (image && this.has_plate && this.plate_R)
-        cuboidB(x, y, z, pos[0] + o[0], pos[1] + o[1], 2 * this.z_plate - o[2], this.mag_half, [-j[0] * this.plate_R, -j[1] * this.plate_R, j[2] * this.plate_R], acc);
+      const o = this.mag_off[k], j = this.mag_j[k], R = this.plate_R;
+      if (real !== false) cuboidB(x, y, z, px + o[0], 0, o[2], this.mag_half, j, acc);
+      if (image !== false && R) cuboidB(x, y, z, px + o[0], 0, 2 * this.z_plate - o[2], this.mag_half, [-j[0] * R, -j[1] * R, j[2] * R], acc);
     }
   };
-  Platform.prototype.insideMagnet = function (pos, x, y, z, margin) {
+  proto.insideMagnet = function (pos, x, y, z, margin) {
     margin = margin === undefined ? 0.5e-3 : margin;
     if (!this.has_bot || !pos) return false;
     for (const o of this.mag_off)
-      if (Math.abs(x - pos[0] - o[0]) < this.mag_half[0] + margin && Math.abs(y - pos[1] - o[1]) < this.mag_half[1] + margin &&
-          Math.abs(z - o[2]) < this.mag_half[2] + margin) return true;
+      if (Math.abs(x - pos[0] - o[0]) < this.mag_half[0] + margin && Math.abs(y) < this.mag_half[1] + margin && Math.abs(z - o[2]) < this.mag_half[2] + margin) return true;
     return false;
   };
-  Platform.prototype.magnetAxisField = function (pos) {
-    if (!this.has_core) return null;
-    const out = [], acc = [0, 0, 0];
-    for (let cc = 0; cc < 5; cc++) for (const z of this.core_z) {
-      acc[0] = acc[1] = acc[2] = 0; this._addMagnets(pos, this.centres[cc][0], this.centres[cc][1], z, acc); out.push(acc[2]);
+  // everything between the bot and ONE coil at distance dx = bot x - coil x: force [Fx, Fz] per ampere, per unit
+  // magnetisation of each core disc, and the magnets' axial field on that core
+  proto._unit = function (dx) {
+    if (unitCache.key !== this.unitKey) unitCache = {key: this.unitKey, map: new Map()};
+    const key = Math.round(dx * 1e7), hit = unitCache.map.get(key); if (hit) return hit;
+    const d = 0.25e-3, nd = this.nd, R = this.plate_R, o = [0, 0];
+    const u = {fc: [0, 0], fd: new Float64Array(2 * nd), b: new Float64Array(nd)};
+    for (let k = 0; k < this.mag_off.length; k++) {
+      const off = this.mag_off[k], mx = this.mag_j[k][0] / MU0 * this.cell_v, my = this.mag_j[k][1] / MU0 * this.cell_v, mz = this.mag_j[k][2] / MU0 * this.cell_v;
+      for (const q of this.cloud) {
+        const x = dx + off[0] + q[0], y = q[1], z = off[2] + q[2];
+        for (let ax = 0; ax < 2; ax++) for (const s of [1, -1]) {
+          const X = x + (ax ? 0 : s * d), Z = z + (ax ? s * d : 0), rho = Math.hypot(X, y), w = s * q[3] / (2 * d);
+          const mr = rho > 1e-12 ? (mx * X + my * y) / rho : 0;
+          this._coilRZ(rho, Z, 1, R, o); u.fc[ax] += w * (mr * o[0] + mz * o[1]);
+          for (let l = 0; l < nd; l++) { this._discRZ(l, rho, Z, 1, R, o); u.fd[2 * l + ax] += w * (mr * o[0] + mz * o[1]); }
+        }
+      }
     }
+    const acc = [0, 0, 0];
+    for (let l = 0; l < nd; l++) { acc[0] = acc[1] = acc[2] = 0; this._addMagnets(dx, 0, 0, this.core_z[l], acc); u.b[l] = acc[2]; }
+    unitCache.map.set(key, u); return u;
+  };
+  proto._imageForce = function () {          // pull of the magnets' own image in the plate (same everywhere on the row)
+    if (!this.has_plate) return 0;
+    if (this._fImg !== undefined) return this._fImg;
+    const d = 0.25e-3, a = [0, 0, 0], b = [0, 0, 0]; let f = 0;
+    for (let k = 0; k < this.mag_off.length; k++) for (const q of this.cloud) {
+      const o = this.mag_off[k]; a.fill(0); b.fill(0);
+      this._addMagnets(0, o[0] + q[0], q[1], o[2] + q[2] + d, a, false, true); this._addMagnets(0, o[0] + q[0], q[1], o[2] + q[2] - d, b, false, true);
+      // the y component cancels between the two halves only for blocks without y magnetisation, which is all of them here
+      for (let i = 0; i < 3; i++) f += q[3] * this.mag_j[k][i] / MU0 * this.cell_v * (a[i] - b[i]) / (2 * d);
+    }
+    return this._fImg = f;
+  };
+  proto.magnetAxisField = function (pos) {
+    if (!this.has_core) return null;
+    const nd = this.nd, out = new Float64Array(this.nc * nd);
+    this.xc.forEach((x, c) => out.set(this._unit(pos[0] - x).b, c * nd));
     return out;
   };
-  // force per 1 A in each coil, per unit magnetisation of each core disc, and the magnets' field on the core axes
-  Platform.prototype.botUnitData = function (pos, d) {
-    d = d || 0.25e-3;
-    const pts = [], mom = [];
-    for (let k = 0; k < this.mag_off.length; k++) {
-      const o = this.mag_off[k], mj = this.mag_j[k].map(v => v / MU0 * this.cell_v);
-      for (const q of this.cloud) { pts.push([pos[0] + o[0] + q[0], pos[1] + o[1] + q[1], o[2] + q[2]]); mom.push(mj); }
-    }
-    const acc = [0, 0, 0], b1 = [0, 0, 0];
-    const forceFrom = (add) => {
-      const f = [0, 0, 0];
-      for (let ax = 0; ax < 3; ax++) {
-        let s = 0;
-        for (let i = 0; i < pts.length; i++) {
-          const p = pts[i], mo = mom[i];
-          acc[0] = acc[1] = acc[2] = 0;
-          add(p[0] + (ax === 0 ? d : 0), p[1] + (ax === 1 ? d : 0), p[2] + (ax === 2 ? d : 0), acc);
-          b1[0] = acc[0]; b1[1] = acc[1]; b1[2] = acc[2];
-          acc[0] = acc[1] = acc[2] = 0;
-          add(p[0] - (ax === 0 ? d : 0), p[1] - (ax === 1 ? d : 0), p[2] - (ax === 2 ? d : 0), acc);
-          s += mo[0] * (b1[0] - acc[0]) + mo[1] * (b1[1] - acc[1]) + mo[2] * (b1[2] - acc[2]);
-        }
-        f[ax] = s / (2 * d);
-      }
-      return f;
-    };
-    const fCoil = [0, 1, 2, 3, 4].map(j => forceFrom((x, y, z, a) => this._addCoil(j, 1, x, y, z, a)));
-    const fImg = this.has_plate ? forceFrom((x, y, z, a) => this._addMagnets(pos, x, y, z, a, false, true)) : [0, 0, 0];
-    let fDisc = null, bAxis = null;
+  // force [forward, up] on the bot at x for given currents; units and warm start can be shared between calls
+  proto.botForce = function (x, currents, ctx) {
+    ctx = ctx || {}; const nd = this.nd;
+    const us = ctx.us || (ctx.us = this.xc.map(c => this._unit(x - c)));
+    let f0 = 0, f1 = this._imageForce(), mc = null, sol = null;
+    for (let j = 0; j < this.nc; j++) { f0 += currents[j] * us[j].fc[0]; f1 += currents[j] * us[j].fc[1]; }
     if (this.has_core) {
-      fDisc = [];
-      for (let m = 0; m < 5; m++) for (let l = 0; l < this.core_z.length; l++) fDisc.push(forceFrom((x, y, z, a) => this._addDisc(m, l, 1, x, y, z, a)));
-      bAxis = this.magnetAxisField(pos);
+      if (!ctx.b) { ctx.b = new Float64Array(this.nc * nd); us.forEach((u, c) => ctx.b.set(u.b, c * nd)); }
+      sol = this._solve(this._bext(currents, ctx.b), ctx.warm);
+      for (let c = 0; c < this.nc; c++) for (let l = 0; l < nd; l++) { const m = sol.u[c * nd + l] * MS; f0 += m * us[c].fd[2 * l]; f1 += m * us[c].fd[2 * l + 1]; }
+      mc = this._toM(sol);
     }
-    return {fCoil, fDisc, bAxis, fImg};
+    return {fwd: f0, down: -f1, mc, sol};
   };
-  Platform.prototype.botForce = function (u, currents) {
-    const f = u.fImg.slice();
-    for (let j = 0; j < 5; j++) for (let a = 0; a < 3; a++) f[a] += currents[j] * u.fCoil[j][a];
-    let mc = null;
-    if (this.has_core) {
-      mc = this.solveCores(currents, null, u.bAxis);
-      const flat = mc.flat();
-      for (let i = 0; i < flat.length; i++) for (let a = 0; a < 3; a++) f[a] += flat[i] * u.fDisc[i][a];
-    }
-    return {f, mc};
-  };
-  // one position of the path study: forward unit vector, drive current -> forces and the coil currents used
-  Platform.prototype.pathPoint = function (pos, fwd, iDrive) {
-    const dot = (f) => f[0] * fwd[0] + f[1] * fwd[1];
-    const u = this.botUnitData(pos), f0 = this.botForce(u, [0, 0, 0, 0, 0]).f;
-    const gains = [0, 1, 2, 3, 4].map(j => { const cur = [0, 0, 0, 0, 0]; cur[j] = iDrive; const fj = this.botForce(u, cur).f; return dot([fj[0] - f0[0], fj[1] - f0[1]]); });
+  // one bot position: switch on every coil that helps (gain above 2 % of the best) with the sign that pushes forward
+  proto.pathPoint = function (x, iDrive) {
+    const nc = this.nc, ctx = {}, zero = new Array(nc).fill(0), r0 = this.botForce(x, zero, ctx);
+    if (r0.sol && r0.sol.L) ctx.warm = r0.sol;
+    const gains = zero.map((_, j) => { const cur = zero.slice(); cur[j] = iDrive; return this.botForce(x, cur, ctx).fwd - r0.fwd; });
     const gmax = Math.max(...gains.map(Math.abs));
-    const cur = gains.map(g => Math.abs(g) > 0.02 * gmax ? Math.sign(g) * iDrive : 0);
-    const f = this.botForce(u, cur).f;
-    let jb = 0; gains.forEach((g, j) => { if (Math.abs(g) > Math.abs(gains[jb])) jb = j; });
-    const cur1 = [0, 0, 0, 0, 0]; cur1[jb] = Math.sign(gains[jb]) * iDrive;
-    return {f_fwd: dot(f), f_side: fwd[0] * f[1] - fwd[1] * f[0], f_down: -f[2], cog_fwd: dot(f0), cog_down: -f0[2],
-            coils: cur, power: cur.reduce((a, v) => a + v * v, 0) * this.r20, f_fwd_best1: dot(this.botForce(u, cur1).f)};
+    const cur = gains.map(g => Math.abs(g) > 0.02 * gmax ? Math.sign(g) * iDrive : 0), r = this.botForce(x, cur, ctx);
+    return {f_fwd: r.fwd, f_down: r.down, cog_fwd: r0.fwd, cog_down: r0.down, coils: cur, mc: r.mc,
+            power: cur.reduce((a, v) => a + v * v, 0) * this.r20, need: this.need(r.down)};
   };
-  Platform.prototype.pathSetup = function (stepMm) {
-    const c = this.cfg, step = (stepMm || c.path_step) * 1e-3, alongY = c.bot_axis === "y";
-    const fwd = alongY ? [0, -1] : [1, 0], start = alongY ? [0, this.pitch] : [-this.pitch, 0];
-    const n = Math.floor(2 * this.pitch / step + 1e-6);
-    return {fwd, start, s: Array.from({length: n + 1}, (_, k) => k * step)};
+  proto.need = function (down) { return this.cfg.mu_roll * Math.max(this.moved_mass * 9.81 + down, 0); };
+  proto.pathSetup = function (stepMm) {
+    const c = this.cfg, step = (stepMm || c.path_step) * 1e-3, a = Math.max(1, Math.min(this.nc, c.path_from | 0)) - 1, b = Math.max(1, Math.min(this.nc, c.path_to | 0)) - 1;
+    if (b <= a) throw new Error("The stop coil must come after the start coil.");
+    const len = this.xc[b] - this.xc[a], n = Math.floor(len / step + 1e-6);
+    return {x0: this.xc[a], len, s: Array.from({length: n + 1}, (_, k) => k * step)};
   };
-  Platform.prototype.pathStudy = function (iDrive, stepMm) {
-    iDrive = iDrive === undefined ? this.cfg.drive_current : iDrive;
-    const {fwd, start, s} = this.pathSetup(stepMm);
-    const res = {s: [], f_fwd: [], f_side: [], f_down: [], cog_fwd: [], cog_down: [], coils: [], power: [], f_fwd_best1: []};
-    for (const si of s) {
-      const r = this.pathPoint([start[0] + fwd[0] * si, start[1] + fwd[1] * si], fwd, iDrive);
-      res.s.push(si); for (const k in r) res[k].push(r[k]);
-    }
+  proto.pathStudy = function (iDrive, stepMm) {
+    const {x0, s} = this.pathSetup(stepMm), res = {s: []};
+    for (const si of s) { const r = this.pathPoint(x0 + si, iDrive === undefined ? this.cfg.drive_current : iDrive); res.s.push(si); for (const k in r) (res[k] = res[k] || []).push(r[k]); }
     return res;
   };
-
-  // bot released at rest at the start coil: m a = F_fwd - mu (m g + F_down); stays put while F_fwd is below friction
-  Platform.prototype.motion = function (path, dt, tMax) {
+  // bot released at rest: m a = F_fwd - mu (m g + F_down); it stays put while F_fwd is below friction
+  proto.motion = function (path, dt, tMax) {
     dt = dt || 1e-3; tMax = tMax || 10;
-    const m = this.cfg.moved_mass, mu = this.cfg.mu_roll, g = 9.81, sEnd = path.s[path.s.length - 1];
-    const interp = (x, xs, ys) => { if (x <= xs[0]) return ys[0]; for (let i = 1; i < xs.length; i++) if (x <= xs[i]) { const f = (x - xs[i - 1]) / (xs[i] - xs[i - 1]); return ys[i - 1] + f * (ys[i] - ys[i - 1]); } return ys[ys.length - 1]; };
-    let t = 0, s = 0, v = 0, stalled = false;
-    const out = {t: [0], s: [0], v: [0]};
+    const m = this.moved_mass, sEnd = path.s[path.s.length - 1], h = path.s[1] - path.s[0];
+    const at = (x, ys) => { const q = Math.min(ys.length - 1, x / h), i = Math.min(ys.length - 2, Math.floor(q)); return ys[i] + (q - i) * (ys[i + 1] - ys[i]); };
+    let t = 0, s = 0, v = 0, stalled = false; const out = {t: [0], s: [0], v: [0]};
     while (t < tMax && s < sEnd) {
-      const f = interp(s, path.s, path.f_fwd), fric = mu * Math.max(m * g + interp(s, path.s, path.f_down), 0);
+      const f = at(s, path.f_fwd), fric = this.need(at(s, path.f_down));
       if (v <= 1e-9 && f <= fric) { stalled = true; break; }
-      const a = (f - fric) / m;
-      v = Math.max(v + a * dt, 0); s += v * dt; t += dt;
+      v = Math.max(v + (f - fric) / m * dt, 0); s += v * dt; t += dt;
       out.t.push(t); out.s.push(Math.min(s, sEnd)); out.v.push(v);
     }
-    out.stalled = stalled; out.reached = s >= sEnd;
-    return out;
+    out.stalled = stalled; out.reached = s >= sEnd; return out;
   };
 
-  Platform.prototype.field = function (x, y, z, currents, mcore, botPos) {
-    currents = currents || this.currents; mcore = mcore === undefined ? this.m_core : mcore;
-    botPos = botPos === undefined ? this.bot_pos : botPos;
-    const acc = [0, 0, 0];
-    for (let j = 0; j < 5; j++) if (currents[j]) this._addCoil(j, currents[j], x, y, z, acc);
-    if (mcore) for (let m = 0; m < 5; m++) this._addCore(m, mcore[m], x, y, z, acc);
-    if (botPos && this.has_bot) this._addMagnets(botPos, x, y, z, acc);
+  // ----- field at a point -----
+  proto.field = function (x, y, z, currents, mcore, botPos) {
+    currents = currents || this.currents; mcore = mcore === undefined ? this.m_core : mcore; botPos = botPos === undefined ? this.bot_pos : botPos;
+    const acc = [0, 0, 0], o = [0, 0];
+    for (let j = 0; j < this.nc; j++) {
+      const dx = x - this.xc[j], rho = Math.hypot(dx, y), ct = rho > 1e-12 ? dx / rho : 0, st = rho > 1e-12 ? y / rho : 0;
+      if (currents[j]) { this._coilRZ(rho, z, currents[j], this.plate_R, o); acc[0] += o[0] * ct; acc[1] += o[0] * st; acc[2] += o[1]; }
+      if (mcore) for (let l = 0; l < this.nd; l++) if (mcore[j][l]) { this._discRZ(l, rho, z, mcore[j][l], this.plate_R, o); acc[0] += o[0] * ct; acc[1] += o[0] * st; acc[2] += o[1]; }
+    }
+    if (botPos && this.has_bot) this._addMagnets(botPos[0], x, y, z, acc);
     return acc;
   };
 
-  Platform.prototype.fluxThrough = function (i, currents, mcore, nRho, nPhi) {
-    nRho = nRho || 8; nPhi = nPhi || 12;
-    let total = 0;
-    for (let k = 0; k < this.loop_r.length; k++) {
-      const a = this.loop_r[k], zl = this.loop_z[k];
-      const edges = this.has_core && this.core_r < a ? [0, this.core_r, a] : [0, a];
-      for (let s = 0; s + 1 < edges.length; s++) {
-        const r0 = edges[s], r1 = edges[s + 1], w = (r1 - r0) / nRho * (2 * Math.PI / nPhi);
-        for (let ir = 0; ir < nRho; ir++) {
-          const r = r0 + (r1 - r0) * (ir + 0.5) / nRho;
-          for (let ip = 0; ip < nPhi; ip++) {
-            const ph = (ip + 0.5) * 2 * Math.PI / nPhi;
-            total += this.field(this.centres[i][0] + r * Math.cos(ph), this.centres[i][1] + r * Math.sin(ph), zl, currents, mcore, null)[2] * r * w;
-          }
-        }
+  /* Fast drawing. One height z: the field of a coil and of each core disc against distance (all coils are alike), and
+     the magnets' field on a grid that moves with the bot. A frame is then only table look-ups. */
+  proto.rowTable = function (z, rhoMax, dr) {
+    const n = Math.ceil(rhoMax / dr) + 2, nd = this.nd, t = {z, dr, n, c: new Float64Array(2 * n), d: new Float64Array(2 * n * nd)}, o = [0, 0];
+    for (let i = 0; i < n; i++) {
+      this._coilRZ(i * dr, z, 1, this.plate_R, o); t.c[2 * i] = o[0]; t.c[2 * i + 1] = o[1];
+      for (let l = 0; l < nd; l++) { this._discRZ(l, i * dr, z, 1, this.plate_R, o); t.d[2 * (l * n + i)] = o[0]; t.d[2 * (l * n + i) + 1] = o[1]; }
+    }
+    return t;
+  };
+  proto.combine = function (t, currents, mcore) {      // per coil: field against distance for this state
+    return this.xc.map((_, j) => {
+      const a = new Float64Array(2 * t.n), I = currents[j];
+      if (I) for (let i = 0; i < a.length; i++) a[i] = I * t.c[i];
+      if (mcore) for (let l = 0; l < this.nd; l++) { const m = mcore[j][l], off = 2 * l * t.n; if (m) for (let i = 0; i < a.length; i++) a[i] += m * t.d[off + i]; }
+      return a;
+    });
+  };
+  // mutual inductance [H] between two coils k pitches apart, cores and plate included
+  proto.mutual = function (k) {
+    const a = Math.max(0, (this.nc - 1 - k) >> 1), i = a + k, cur = new Array(this.nc).fill(0); cur[a] = 1;
+    const mc = this.solveCores(cur, null), nR = 6, nPhi = 12; let total = 0;
+    for (let q = 0; q < this.loop_r.length; q++) {
+      const rad = this.loop_r[q], edges = this.has_core && this.core_r < rad ? [0, this.core_r, rad] : [0, rad];
+      for (let s = 0; s + 1 < edges.length; s++) for (let ir = 0; ir < nR; ir++) {
+        const w0 = (edges[s + 1] - edges[s]) / nR, r = edges[s] + w0 * (ir + 0.5);
+        for (let ip = 0; ip < nPhi / 2; ip++) { const ph = (ip + 0.5) * 2 * Math.PI / nPhi; total += 2 * this.field(this.xc[i] + r * Math.cos(ph), r * Math.sin(ph), this.loop_z[q], cur, mc, null)[2] * r * w0 * (2 * Math.PI / nPhi); }
       }
     }
     return total * this.turns_per_loop;
   };
 
-  Platform.prototype.mutuals = function () {
-    const out = {};
-    for (const [name, j, i] of [["neighbour", 2, 3], ["corner", 0, 1], ["opposite", 1, 3]]) {
-      const cur = [0, 0, 0, 0, 0]; cur[j] = 1;
-      out[name] = this.fluxThrough(i, cur, this.solveCores(cur, null));
-    }
-    return out;
-  };
-
-  root.PlusModel = { Platform, loopB, ellKE, cuboidB, DEFAULTS, PATTERNS, MU0 };
-  if (typeof module !== "undefined") module.exports = root.PlusModel;
+  root.RowModel = { Platform, loopB, ellKE, cuboidB, DEFAULTS, PATTERNS, MU0 };
+  if (typeof module !== "undefined") module.exports = root.RowModel;
 })(typeof window !== "undefined" ? window : globalThis);

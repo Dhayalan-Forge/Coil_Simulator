@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>5-coil plus field simulator</title>
-<meta name="claude:search" content="Interactive magnetic field and force simulator for five electromagnet coils in a plus pattern with a bot carrying a row of block magnets, such as a ferrite Halbach array. Enter coil size, turns, iron core, coil currents and the magnet blocks, and see the field map, a vertical section, the force on the bot along the path from coil 1 to coil 5, and the coupling between neighbouring coils. Planar motor and maglev style calculator with a matching Python script.">
+<title>Milestone 0.5 coil row simulator</title>
+<meta name="claude:search" content="Interactive simulator of the Milestone 0.5 prototype: a row of 10 electromagnet coils and a bot with a ferrite Halbach magnet row that moves over them in one direction. Play the bot motion in a side view and a top view with the magnetic field, see which coils switch on, and compare the push with rolling friction. Coil, core, steel plate, magnet and payload values can be changed. Also called a linear motor or maglev track simulator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500&display=swap" rel="stylesheet">
 <style>
@@ -19,9 +19,16 @@ header{background:var(--acc);color:#04130b}
 header .wrap{padding:22px 16px 18px}
 header p{margin:6px 0 0;max-width:72ch}
 .wrap{max-width:1240px;margin:0 auto;padding:0 16px}
-main .wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:24px;padding-top:20px}
-@media(max-width:900px){main .wrap{grid-template-columns:minmax(0,1fr)}}
-aside{display:flex;flex-direction:column;gap:16px}
+main{padding-top:18px}
+.scroll canvas{min-width:680px}
+#side{border-radius:8px 8px 0 0}#map{border-radius:0 0 8px 8px;cursor:crosshair}
+.transport{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin:12px 0 4px}
+.transport .pos{flex:1 1 260px}
+.live{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 18px;margin:10px 0 14px;padding:10px 0;border-block:1px solid var(--line)}
+.live div{font-size:13px;color:var(--mute)}
+.live b{display:block;font:500 23px/1.2 "Space Grotesk",Inter,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+.inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;align-items:start}
+.coils{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:8px}
 fieldset{border:1px solid var(--line);border-radius:8px;padding:12px;margin:0}
 legend{font-weight:600;padding:0 6px}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 10px}
@@ -36,9 +43,6 @@ input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-vis
 button{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:44px;cursor:pointer;text-align:left}
 button.main{background:var(--acc);border-color:var(--acc);color:#04130b;font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.plus{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.plus label{background:var(--mist);border-radius:8px;padding:6px 8px;color:var(--ink);font-weight:600}
-.plus input{font-weight:400}
 .derived{font-size:14px;background:var(--mist);border-radius:8px;padding:10px 12px}
 .derived div{display:flex;justify-content:space-between;gap:10px}
 .derived b{font-weight:600}
@@ -46,14 +50,11 @@ button.main{background:var(--acc);border-color:var(--acc);color:#04130b;font-wei
 .status{font-size:13px;color:var(--mute);min-height:20px}
 .viz{display:flex;flex-direction:column;gap:10px}
 canvas{display:block;width:100%;border-radius:8px;background:#000}
-#map,#bar,#ticks,#readout{width:min(100%,78vh);margin-inline:auto}
-#map{cursor:crosshair}
 .bar{height:12px;border-radius:3px}
 .ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
 .readout{font-size:14px;min-height:22px;font-variant-numeric:tabular-nums}
 .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
 section{padding:26px 0 6px}
-section .wrap{display:block}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:12px 0}
 .card{border:1px solid var(--line);border-radius:8px;padding:12px}
 .card .big{font-family:"Space Grotesk",Inter,sans-serif;font-size:26px;line-height:1.15}
@@ -70,7 +71,7 @@ tr.hl td{background:var(--mist);font-weight:600}
 textarea{width:100%;min-height:150px;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
 pre{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:520px}
 details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
-.notes{max-width:78ch}
+.notes p,.notes li{max-width:78ch}
 .notes li{margin-bottom:6px}
 .chart{background:var(--field);border:1px solid var(--line);border-radius:8px;cursor:pointer}
 .progress{height:6px;background:var(--line);border-radius:3px;overflow:hidden;width:220px}
@@ -83,736 +84,135 @@ footer{padding:30px 0 40px;color:var(--mute);font-size:13px}
 </head>
 <body>
 <header><div class="wrap">
-<h1>5-coil plus field simulator</h1>
-<p>Set the coils, the iron cores and the bot's magnet blocks. The map shows the combined field, and the force chart shows whether the bot can be pushed all the way from coil 1 to coil 5.</p>
+<h1>Milestone 0.5 coil row simulator</h1>
+<p>Ten coils in a straight row move the bot in one direction. Press Play to watch the coils switch under the bot.</p>
 </div></header>
 
 <main><div class="wrap">
-<aside>
-  <fieldset>
-    <legend>Coil currents [A]</legend>
-    <div class="plus">
-      <span></span><label>Coil 1<input type="number" id="i1" step="0.5"></label><span></span>
-      <label>Coil 2<input type="number" id="i2" step="0.5"></label>
-      <label>Coil 3<input type="number" id="i3" step="0.5"></label>
-      <label>Coil 4<input type="number" id="i4" step="0.5"></label>
-      <span></span><label>Coil 5<input type="number" id="i5" step="0.5"></label><span></span>
-    </div>
-    <p class="status" style="margin:8px 0 0">Positive current makes the field point up at the coil centre. Negative reverses it.</p>
-  </fieldset>
-
-  <fieldset>
-    <legend>Bot magnets</legend>
-    <label class="check"><input type="checkbox" id="bot"> Bot on the platform</label>
-    <div class="grid2">
-      <label class="full">Moves along<select id="bot_axis">
-        <option value="y">Coil 1 to coil 5 (y)</option>
-        <option value="x">Coil 2 to coil 4 (x)</option>
-      </select></label>
-      <label class="full">Arrangement<select id="mag_pattern">
-        <option value="halbach_down">Halbach, strong side down</option>
-        <option value="halbach_up">Halbach, strong side up</option>
-        <option value="alternating">Alternating N and S down</option>
-        <option value="all_down">All N down</option>
-        <option value="custom">Custom (list below)</option>
-      </select></label>
-      <label class="full">Custom directions, first block first<input type="text" id="mag_dirs" placeholder="down, back, up, fwd"></label>
-      <label>Blocks<input type="number" id="mag_n" step="1" min="1" max="12"></label>
-      <label>Gap between [mm]<input type="number" id="mag_space" step="1" min="0"></label>
-      <label>Length, along [mm]<input type="number" id="mag_len" step="1" min="1"></label>
-      <label>Width, across [mm]<input type="number" id="mag_wid" step="1" min="1"></label>
-      <label>Thickness [mm]<input type="number" id="mag_thk" step="1" min="1"></label>
-      <label>Air gap to coils [mm]<input type="number" id="mag_gap" step="0.5" min="0"></label>
-      <label>Remanence Br [T]<input type="number" id="mag_br" step="0.01" min="0"></label>
-      <div class="row" style="align-items:end"><button type="button" data-br="0.39">Ferrite</button><button type="button" data-br="1.3">N42</button></div>
-      <label class="full">Bot position along the path: <span id="posLabel"></span><input type="range" id="pos" min="0" max="200" step="1"></label>
-    </div>
-    <p class="status" style="margin:6px 0 0">Click the map to put the bot anywhere. "fwd" points from the first block toward the far end of the row, in the direction of travel.</p>
-  </fieldset>
-
-  <fieldset>
-    <legend>Coil</legend>
-    <div class="grid2">
-      <label>Body width [mm]<input type="number" id="body_w" step="1" min="5"></label>
-      <label>Body height [mm]<input type="number" id="body_h" step="1" min="5"></label>
-      <label>Flange [mm]<input type="number" id="flange" step="0.5" min="0"></label>
-      <label>Bore dia [mm]<input type="number" id="bore_d" step="0.5" min="1"></label>
-      <label>Wire dia [mm]<input type="number" id="wire_d" step="0.05" min="0.05"></label>
-      <label>Enamel [mm]<input type="number" id="enamel" step="0.01" min="0"></label>
-      <label>Turns<input type="number" id="turns" step="10" min="1"></label>
-      <label>Pitch [mm]<input type="number" id="pitch" step="5" min="5"></label>
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>Iron core</legend>
-    <label class="check"><input type="checkbox" id="core"> Core in every bore</label>
-    <div class="grid2">
-      <label>Core dia [mm]<input type="number" id="core_d" step="0.5" min="1"></label>
-      <label>Core length [mm]<input type="number" id="core_len" step="1" min="1"></label>
-      <label>Relative permeability<input type="number" id="core_mu_r" step="100" min="1"></label>
-    </div>
-  </fieldset>
-
-  <fieldset>
-    <legend>Steel plate under the coils</legend>
-    <label class="check"><input type="checkbox" id="plate"> Steel plate in the simulation</label>
-    <div class="grid2">
-      <label>Thickness [mm]<input type="number" id="plate_t" step="0.1" min="0.05"></label>
-      <label>Relative permeability<input type="number" id="plate_mu_r" step="50" min="1"></label>
-      <label>Gap below coils [mm]<input type="number" id="plate_gap" step="0.5" min="0"></label>
-      <label>Saturation [T]<input type="number" id="plate_bsat" step="0.1" min="0.1"></label>
-      <label class="check full"><input type="checkbox" id="plate_saturation"> Reduce the plate's effect where it saturates</label>
-    </div>
-    <p class="status" id="plateNote" style="margin:6px 0 0"></p>
-  </fieldset>
-
-  <div class="derived" id="derived"></div>
-
-  <fieldset>
-    <legend>Presets</legend>
-    <div class="row">
-      <button type="button" data-preset="base">Your setup: 100 mm pitch, ferrite Halbach 4 x 25 mm</button>
-      <button type="button" data-preset="rec">Suggested: 60 mm pitch, ferrite Halbach 4 x 25 x 40 x 15, 4 mm gap</button>
-      <button type="button" data-preset="alt40">Keep 100 mm pitch: alternating 4 x 40 x 25 x 15</button>
-      <button type="button" data-preset="tall">20 x 20 coils, taller, 350 turns</button>
-    </div>
-  </fieldset>
-</aside>
-
-<div class="viz">
-  <div class="controls">
-    <label>Map shows<select id="qty">
-      <option value="bz">Bz, vertical field</option>
-      <option value="bmag">|B|, total field</option>
-      <option value="bxy">Lateral field (in the plane)</option>
-    </select></label>
-    <label>Plane above body top [mm]<input type="number" id="plane_gap" step="0.5"></label>
-    <label>Map half width [mm]<input type="number" id="map_half" step="10" min="20"></label>
-    <button type="button" class="main" id="run">Simulate</button>
+  <div class="scroll" id="stage" tabindex="0" aria-label="Side view and top view of the coil row and the bot">
+    <canvas id="side" role="img" aria-label="Side view of the bot over the ten coils"></canvas>
+    <canvas id="map" role="img" aria-label="Top view field map of the coil row"></canvas>
   </div>
-  <div class="status" id="status">Loading…</div>
-  <canvas id="map"></canvas>
-  <div class="bar" id="bar"></div>
-  <div class="ticks" id="ticks"></div>
-  <div class="readout" id="readout">Move over the map to read the field at a point.</div>
-</div>
+  <div class="transport">
+    <button type="button" class="main" id="play">Play motion</button>
+    <label class="pos"><span id="posLabel">Bot position</span><input type="range" id="pos" min="0" max="160" step="1"></label>
+    <label>Playback<select id="speed"><option value="1">Real time</option><option value="0.25">4x slower</option><option value="0.1" selected>10x slower</option><option value="0.05">20x slower</option></select></label>
+    <label class="check"><input type="checkbox" id="loop"> Repeat</label>
+  </div>
+  <p class="status" id="status" role="status">Loading…</p>
+  <div class="progress" id="progBox" style="width:100%"><span id="prog"></span></div>
+  <div class="live" id="live"></div>
+  <div class="transport">
+    <label>Top view shows<select id="qty">
+      <option value="bz">Vertical field, Bz</option>
+      <option value="bmag">Total field, |B|</option>
+      <option value="bxy">Field in the plane</option>
+    </select></label>
+    <label>Top view height above coils [mm]<input type="number" id="plane_gap" step="0.5" min="0.5"></label>
+    <div style="flex:1 1 260px"><div class="bar" id="bar"></div><div class="ticks" id="ticks"></div></div>
+  </div>
+  <p class="readout" id="readout">Point at either view to read the field there. Click to move the bot.</p>
 </div></main>
 
-<section id="force"><div class="wrap">
-  <h2>Force on the bot</h2>
-  <div class="cards" id="forceCards"></div>
-  <h3 id="pathTitle">Moving from coil 1 to coil 5</h3>
-  <div class="controls" style="margin-bottom:10px">
-    <label>Drive current per coil [A]<input type="number" id="drive_current" step="0.5" min="0"></label>
-    <label>Step [mm]<input type="number" id="path_step" step="1" min="1"></label>
-    <label>Moved mass [kg]<input type="number" id="moved_mass" step="0.1" min="0.05"></label>
-    <label>Rolling friction<input type="number" id="mu_roll" step="0.01" min="0"></label>
-    <label>Playback<select id="speed"><option value="1">Real time</option><option value="0.25" selected>4x slower</option><option value="0.1">10x slower</option></select></label>
-    <button type="button" class="main" id="runPath">Run path study</button>
-    <button type="button" id="replay">Play motion again</button>
-    <button type="button" id="stopAnim">Stop</button>
-    <div><div class="progress"><span id="prog"></span></div><div class="status" id="pathStatus"></div></div>
-  </div>
-  <p class="readout" id="motionStatus"></p>
-  <canvas id="pathChart" class="chart"></canvas>
-  <p class="readout" id="pathReadout">At each position, every coil that helps is switched on at the drive current with the polarity that pushes the bot forward. When the study ends, the bot is released at rest at the start coil and moves under that push, against rolling friction on its weight plus the magnetic down pull. The map above follows it. Click the chart to move the bot there.</p>
-  <canvas id="downChart" class="chart"></canvas>
+<section><div class="wrap">
+  <h2>Push along the row</h2>
   <div class="cards" id="pathCards"></div>
-</div></section>
-
-<section id="layout"><div class="wrap notes">
-  <h2>How to lay out the magnets and the coils</h2>
-  <p>With 100 mm coil pitch, a ferrite Halbach row of four 25 mm blocks stalls near each coil. At 3 A the push drops to about 0.05 N a little before coils 3 and 5, against the 1.98 N rolling target. Four 25 mm blocks make one Halbach period of 100 mm, the same as the coil pitch. So coils 1, 3 and 5 all meet the array at the same point of its pattern, and their weak spots line up.</p>
-  <ol>
-    <li><b>Keep the coil pitch different from the magnet period.</b> For a Halbach row the period is four blocks; for an alternating row it is two blocks. A coil pitch of about 0.6 or 1.25 periods puts the next coil at a strong point when the current one is at a weak point.</li>
-    <li><b>Make the row longer than the coil pitch,</b> so at least two coils are always under the bot. Then the controller always has a second coil to hand over to.</li>
-    <li><b>The cheapest single change is a tighter coil pitch.</b> At 60 mm (the 50 mm coils with a 10 mm gap), the same four ferrite blocks never drop below 0.77 N at 3 A, against 0.05 N at 100 mm.</li>
-    <li><b>Thicker and wider ferrite and a smaller gap close most of the rest.</b> Halbach 4 x 25 x 40 x 15 mm at a 4 mm gap and 60 mm pitch gives at least 1.94 N along the whole path at 4 A (98 % of the path at 1.98 N or more, 47 W with three coils on).</li>
-    <li><b>Mind the side effects of a strong array:</b> the cores pull the bot sideways by up to 1.8 N with no current (cogging), and down by up to 13 N. That extra down force adds to rolling friction, about 0.65 N more at a 0.05 coefficient.</li>
-  </ol>
-  <div class="scroll"><table class="stack" id="studyTable">
-    <thead><tr><th>Layout (50 x 50 x 20 mm coils, 350 turns, iron core)</th><th>Coil pitch</th><th>Drive</th><th>Weakest push</th><th>Mean push</th><th>Path at 1.98 N or more</th><th>Magnet mass</th></tr></thead>
-    <tbody>
-      <tr><td>Halbach 4 x 25 x 25 x 10, 7 mm gap (yours)</td><td>100 mm</td><td>3 A</td><td>0.05 N</td><td>1.22 N</td><td>4 %</td><td>123 g</td></tr>
-      <tr><td>All N down 4 x 25 x 25 x 10</td><td>100 mm</td><td>3 A</td><td>0.02 N</td><td>0.46 N</td><td>0 %</td><td>123 g</td></tr>
-      <tr><td>Alternating 4 x 25 x 25 x 10</td><td>100 mm</td><td>3 A</td><td>0.06 N</td><td>1.06 N</td><td>0 %</td><td>123 g</td></tr>
-      <tr><td>Halbach 4 x 25 x 25 x 20 (thicker)</td><td>100 mm</td><td>3 A</td><td>0.11 N</td><td>1.68 N</td><td>46 %</td><td>245 g</td></tr>
-      <tr><td>Alternating 4 x 40 x 25 x 15</td><td>100 mm</td><td>3 A</td><td>0.83 N</td><td>2.04 N</td><td>52 %</td><td>294 g</td></tr>
-      <tr><td>Alternating 4 x 40 x 25 x 15</td><td>100 mm</td><td>6 A</td><td>1.93 N</td><td>4.09 N</td><td>98 %</td><td>294 g</td></tr>
-      <tr><td>Halbach 4 x 25 x 25 x 10</td><td>60 mm</td><td>3 A</td><td>0.77 N</td><td>1.93 N</td><td>39 %</td><td>123 g</td></tr>
-      <tr><td>Halbach 4 x 25 x 25 x 10</td><td>60 mm</td><td>6 A</td><td>1.80 N</td><td>3.86 N</td><td>97 %</td><td>123 g</td></tr>
-      <tr><td>Halbach 4 x 25 x 40 x 15, 4 mm gap</td><td>60 mm</td><td>3 A</td><td>1.22 N</td><td>4.01 N</td><td>89 %</td><td>294 g</td></tr>
-      <tr class="hl"><td>Halbach 4 x 25 x 40 x 15, 4 mm gap</td><td>60 mm</td><td>4 A</td><td>1.94 N</td><td>5.36 N</td><td>98 %</td><td>294 g</td></tr>
-      <tr><td>Halbach 4 x 25 x 25 x 10, 20 x 20 x 55 mm coils</td><td>60 mm</td><td>3 A</td><td>0.35 N</td><td>1.55 N</td><td>34 %</td><td>123 g</td></tr>
-    </tbody>
-  </table></div>
-  <p class="status">Computed with this page's model: ferrite Br 0.39 T, 7 mm gap unless noted, path 1 to 5 in 2 mm steps. Rolling target 1.98 N is from the project brief for 2 kg. Iron results are plus or minus 25 % until an FEM check. Torque on the bot and the magnets' own weight are not included.</p>
+  <canvas id="pathChart" class="chart"></canvas>
+  <p class="readout" id="pathReadout">At each position, every coil that helps is on at the drive current, with the sign that pushes the bot forward. The bot moves while the push is above the needed line. Click the chart to move the bot there.</p>
+  <canvas id="downChart" class="chart"></canvas>
 </div></section>
 
 <section><div class="wrap">
-  <h2>Field reaching each coil</h2>
-  <p class="status" id="atcoilsNote"></p>
-  <div class="scroll"><table id="atcoils"></table></div>
+  <h2>Change the setup</h2>
+  <div class="row" style="margin-bottom:14px">
+    <button type="button" data-preset="wound">Milestone 0.5, wound coil (165 turns, 3 mm flange)</button>
+    <button type="button" data-preset="design">Milestone 0.5, design coil (200 turns, 2 mm flange)</button>
+    <button type="button" data-preset="neo">Neodymium row, 6 mm N42, 8 mm gap</button>
+  </div>
+  <div class="inputs">
+  <fieldset><legend>Drive and travel</legend><div class="grid2">
+    <label>Drive current [A]<input type="number" id="drive_current" step="0.5" min="0"></label><label>Step [mm]<input type="number" id="path_step" step="1" min="1"></label>
+    <label>Start over coil<input type="number" id="path_from" step="1" min="1"></label><label>Stop over coil<input type="number" id="path_to" step="1" min="2"></label>
+    <label>Bot without magnets [kg]<input type="number" id="bot_mass" step="0.1" min="0"></label><label>Payload [kg]<input type="number" id="payload" step="0.5" min="0"></label>
+    <label>Rolling friction<input type="number" id="mu_roll" step="0.01" min="0"></label>
+  </div></fieldset>
+  <fieldset><legend>Bot magnets</legend>
+    <label class="check"><input type="checkbox" id="bot"> Bot on the row</label>
+    <div class="grid2">
+    <label class="full">Arrangement<select id="mag_pattern">
+      <option value="halbach_down">Halbach, strong side down</option><option value="halbach_up">Halbach, strong side up</option>
+      <option value="alternating">Alternating N and S down</option><option value="all_down">All N down</option><option value="custom">Custom (list below)</option>
+    </select></label>
+    <label class="full">Custom directions, rear block first<input type="text" id="mag_dirs" placeholder="down, back, up, fwd, down"></label>
+    <label>Blocks<input type="number" id="mag_n" step="1" min="1"></label><label>Space between [mm]<input type="number" id="mag_space" step="1" min="0"></label><label>Length, along [mm]<input type="number" id="mag_len" step="1" min="1"></label><label>Width, across [mm]<input type="number" id="mag_wid" step="1" min="1"></label>
+    <label>Height [mm]<input type="number" id="mag_thk" step="1" min="1"></label><label>Air gap to coils [mm]<input type="number" id="mag_gap" step="0.5" min="0.5"></label><label>Remanence Br [T]<input type="number" id="mag_br" step="0.01" min="0"></label><label>Density [kg/m³]<input type="number" id="mag_density" step="100" min="0"></label>
+    </div></fieldset>
+  <fieldset><legend>Coil</legend><div class="grid2">
+    <label>Coils in the row<input type="number" id="n_coils" step="1" min="3"></label><label>Pitch [mm]<input type="number" id="pitch" step="1" min="5"></label><label>Body width [mm]<input type="number" id="body_w" step="1" min="5"></label><label>Body height [mm]<input type="number" id="body_h" step="1" min="5"></label>
+    <label>Flange [mm]<input type="number" id="flange" step="0.5" min="0"></label><label>Bore diameter [mm]<input type="number" id="bore_d" step="0.5" min="1"></label><label>Wire diameter [mm]<input type="number" id="wire_d" step="0.05" min="0.05"></label><label>Enamel [mm]<input type="number" id="enamel" step="0.01" min="0"></label>
+    <label>Turns<input type="number" id="turns" step="5" min="1"></label>
+  </div><div class="derived" id="derived" style="margin-top:12px"></div></fieldset>
+  <fieldset><legend>Iron core and steel plate</legend>
+    <label class="check"><input type="checkbox" id="core"> Iron core in every coil</label>
+    <div class="grid2"><label>Core diameter [mm]<input type="number" id="core_d" step="0.5" min="1"></label><label>Core length [mm]<input type="number" id="core_len" step="1" min="1"></label><label>Core permeability<input type="number" id="core_mu_r" step="100" min="2"></label></div>
+    <label class="check"><input type="checkbox" id="plate"> Steel plate under the coils</label>
+    <div class="grid2"><label>Thickness [mm]<input type="number" id="plate_t" step="0.1" min="0.05"></label><label>Plate permeability<input type="number" id="plate_mu_r" step="50" min="1"></label><label>Gap below coils [mm]<input type="number" id="plate_gap" step="0.5" min="0"></label><label>Saturation [T]<input type="number" id="plate_bsat" step="0.1" min="0.1"></label>
+    <label class="check full"><input type="checkbox" id="plate_saturation"> Reduce the plate's effect where it saturates</label></div>
+    <p class="status" id="plateNote" style="margin:6px 0 0"></p>
+  </fieldset>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Coil currents</h2>
+  <div class="row"><label class="check"><input type="checkbox" id="auto" checked> Switch coils automatically</label></div>
+  <p class="status">Automatic uses the coils that push the bot forward from where it stands. Untick it to set each current yourself. Positive makes the field point up at the coil centre.</p>
+  <div class="coils" id="coilInputs"></div>
+  <div class="scroll" style="margin-top:14px"><table id="atcoils"></table></div>
   <div class="cards" id="cards"></div>
 </div></section>
 
 <section><div class="wrap">
-  <h2 id="secTitle">Vertical section</h2>
-  <div class="controls" style="margin-bottom:10px">
-    <label>Section<select id="section">
-      <option value="column">Column 5-3-1 (y-z)</option>
-      <option value="row">Row 2-3-4 (x-z)</option>
-    </select></label>
-  </div>
-  <canvas id="sec"></canvas>
-  <div class="bar" id="bar2" style="margin-top:8px"></div>
-  <div class="ticks" id="ticks2"></div>
-  <p class="status">Colour is |B| on a log scale; arrows show the field direction. Copper, iron and magnets are drawn over their own area, where the field is not evaluated. The dashed line is the map plane.</p>
+  <h2>Magnet options for this row</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Magnets on the bot</th><th>Weakest push</th><th>Mean push</th><th>Most needed</th><th>Smallest margin</th><th>Magnet mass</th></tr></thead>
+    <tbody>
+      <tr class="hl"><td>Ferrite Halbach, 5 blocks 30 x 20 x 30 mm (25 plates, chosen)</td><td>4.61 N</td><td>5.67 N</td><td>2.76 N</td><td>1.8x</td><td>441 g</td></tr>
+      <tr><td>Ferrite Halbach, 4 blocks 30 x 20 x 30 mm (20 plates)</td><td>3.17 N</td><td>4.48 N</td><td>2.49 N</td><td>1.4x</td><td>353 g</td></tr>
+      <tr><td>Ferrite Halbach, 4 blocks 30 x 30 x 30 mm</td><td>4.12 N</td><td>6.04 N</td><td>3.06 N</td><td>1.5x</td><td>529 g</td></tr>
+      <tr><td>Ferrite, 5 blocks 30 x 20 x 30 mm, poles alternating</td><td>0.04 N</td><td>5.09 N</td><td>2.70 N</td><td>stalls</td><td>441 g</td></tr>
+      <tr><td>N42 Halbach, 4 blocks 30 x 30 x 6 mm, 8 mm gap</td><td>3.83 N</td><td>6.89 N</td><td>3.14 N</td><td>1.4x</td><td>162 g</td></tr>
+    </tbody></table></div>
+  <p class="status">Wound coil at 3 A, coil 3 to coil 8, 1 kg bot plus 2 kg payload, 5 mm gap unless noted. These values are fixed and do not follow your inputs. Margin is push divided by needed push at the same position.</p>
 </div></section>
 
 <section><div class="wrap">
   <h2>Send or save the data</h2>
-  <p>This JSON is the full input. Edit it and press Load, or copy it into a file and run <code>python plus_field.py my_config.json</code> for the same results with matplotlib plots.</p>
-  <textarea id="cfgText" spellcheck="false"></textarea>
+  <p>This JSON is the full input. Edit it and press Load, or save it to a file and run <code>python line_field.py my_config.json</code>.</p>
+  <textarea id="cfgText" spellcheck="false" aria-label="Configuration JSON"></textarea>
   <div class="row" style="margin-top:8px">
-    <button type="button" class="main" id="loadCfg">Load</button>
-    <button type="button" id="copyCfg">Copy config</button>
-    <span class="status" id="cfgMsg"></span>
+    <button type="button" class="main" id="loadCfg">Load</button><button type="button" id="copyCfg">Copy config</button><span class="status" id="cfgMsg"></span>
   </div>
-  <details style="margin-top:16px">
-    <summary>Python script (plus_field.py)</summary>
+  <details style="margin-top:16px"><summary>Python script (line_field.py)</summary>
     <div class="row" style="margin-bottom:8px"><button type="button" id="copyPy">Copy code</button><span class="status" id="pyMsg"></span></div>
-    <pre id="pyCode">Loading…</pre>
-  </details>
+    <pre id="pyCode">Loading…</pre></details>
 </div></section>
 
 <section><div class="wrap notes">
   <h2>What the model does and does not cover</h2>
   <ul>
-    <li>Each coil is a round winding from the bore to r_out, split into a grid of circular loops with the exact elliptic-integral loop field (checked against numerical Biot-Savart). The browser matches the Python script to 13 digits.</li>
-    <li>r_out comes from the turn count: a square stack of wires of pitch wire + enamel filling the window. The real winding diameter is still to be caliper-checked.</li>
-    <li>Magnet blocks use the exact closed-form field of a uniformly magnetised block (checked against magpylib). Ferrite is taken as Br 0.39 T (grade Y30 is about 0.38 to 0.40 T); use your supplier's value.</li>
-    <li>Force on the bot is the sum of grad(m·B) over small dipoles filling each block, with B from the coils and the cores. Torque (pitch and yaw) is not computed.</li>
-    <li>The iron cores are stacks of 1 mm discs, all solved together and magnetised by the coils, the other cores and the magnets, with saturation at 1.5 T. Only the axial field magnetises them. Treat iron results as plus or minus 25 % until an FEM check.</li>
-    <li>The steel plate is infinite, flat and linear, modelled by mirror images of every coil, core and magnet below its top face. The image strength is that of a thin permeable sheet (it depends on thickness and permeability). A 0.5 mm plate saturates near the cores above about 2 A; with "Reduce the plate's effect where it saturates" on, the image strength is cut until the estimated plate flux density at the drive current is at the saturation value. That is a first-order correction: check a thin plate in FEM.</li>
-    <li>The motion uses the path forces as a function of position only: no speed effects (eddy currents, back-EMF, current rise time of about 2 ms), no torque, and the coils switch instantly.</li>
-    <li>The coil body is drawn square but the winding is modelled round.</li>
+    <li>The coil turn count is an estimate. 165 turns gives 0.33 Ω, against the 0.34 Ω measured on the wound coil.</li>
+    <li>Iron cores and the steel plate make the forces accurate to about plus or minus 25 % until a bench test. The cores saturate at 1.5 T.</li>
+    <li>The motion is a release from rest at full drive current, with no speed control and no braking. The real controller will limit the speed.</li>
+    <li>Moving parts of the drive are left out: current rise time (about 1 ms), back-voltage and eddy currents. Coils switch instantly.</li>
+    <li>Tilting and sideways forces on the bot are not computed. The bot is assumed to stay on the centre line.</li>
+    <li>Start and stop default to coils 3 and 8, where the 150 mm magnet row is still fully over the coils. Nearer the ends the push drops and the bot can stall.</li>
+    <li>The bot frame, wheels, platform surface and payload box are drawn for illustration. Coils, cores, plate, magnets and gap are to scale.</li>
+    <li>Field from the windings uses the exact circular-loop formula, and magnets use the exact block formula. The page and the Python script give the same forces.</li>
   </ul>
 </div></section>
-
-<footer><div class="wrap">Same model and JSON keys as plus_field.py. Sample input: the 50 x 50 x 20 mm coil from the project brief and a ferrite Halbach bot.</div></footer>
-
+<footer><div class="wrap">Same model and JSON keys as line_field.py.</div></footer>
 <script src="model.js"></script>
-<script>
-{
-const $ = id => document.getElementById(id);
-const M = window.PlusModel;
-const NUM = ["body_w","body_h","flange","bore_d","wire_d","enamel","turns","pitch","core_d","core_len","core_mu_r","plane_gap","map_half",
-  "mag_n","mag_len","mag_wid","mag_thk","mag_space","mag_gap","mag_br","drive_current","path_step",
-  "plate_t","plate_mu_r","plate_gap","plate_bsat","moved_mass","mu_roll"];
-const SEL = ["bot_axis","mag_pattern","section"];
-const PRESETS = {
-  base: {body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:100,core:true,core_d:10,core_len:20,core_mu_r:1000,
-    bot:true,mag_pattern:"halbach_down",mag_n:4,mag_len:25,mag_wid:25,mag_thk:10,mag_space:0,mag_gap:7,mag_br:0.39,drive_current:3,
-    plate:true,plate_t:0.5,plate_mu_r:500,plate_gap:0},
-  rec:  {body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:60,core:true,core_d:10,core_len:20,core_mu_r:1000,
-    bot:true,mag_pattern:"halbach_down",mag_n:4,mag_len:25,mag_wid:40,mag_thk:15,mag_space:0,mag_gap:4,mag_br:0.39,drive_current:4},
-  alt40:{body_w:50,body_h:20,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,pitch:100,core:true,core_d:10,core_len:20,core_mu_r:1000,
-    bot:true,mag_pattern:"alternating",mag_n:4,mag_len:40,mag_wid:25,mag_thk:15,mag_space:0,mag_gap:7,mag_br:0.39,drive_current:3},
-  tall: {body_w:20,body_h:55,flange:2,bore_d:10,wire_d:0.8,enamel:0.05,turns:350,core:true,core_d:10,core_len:55,core_mu_r:1000}
-};
-let cfg = Object.assign({}, M.DEFAULTS);
-try { const s = localStorage.getItem("plusfield.cfg.v2"); if (s) cfg = Object.assign(cfg, JSON.parse(s)); } catch (e) {}
-
-function toForm() {
-  NUM.forEach(k => $(k).value = cfg[k]);
-  SEL.forEach(k => $(k).value = cfg[k]);
-  cfg.currents.forEach((v, i) => $("i" + (i + 1)).value = v);
-  $("core").checked = !!cfg.core; $("bot").checked = !!cfg.bot;
-  $("plate").checked = !!cfg.plate; $("plate_saturation").checked = !!cfg.plate_saturation;
-  $("mag_dirs").value = cfg.mag_dirs.join(", ");
-  syncSlider();
-}
-function fromForm() {
-  NUM.forEach(k => { const v = parseFloat($(k).value); if (isFinite(v)) cfg[k] = v; });
-  SEL.forEach(k => cfg[k] = $(k).value);
-  cfg.mag_n = Math.max(1, Math.min(12, Math.round(cfg.mag_n)));
-  cfg.currents = [1,2,3,4,5].map(i => { const v = parseFloat($("i" + i).value); return isFinite(v) ? v : 0; });
-  cfg.core = $("core").checked; cfg.bot = $("bot").checked;
-  cfg.plate = $("plate").checked; cfg.plate_saturation = $("plate_saturation").checked;
-  cfg.mag_dirs = $("mag_dirs").value.split(/[\s,]+/).filter(Boolean);
-}
-// bot position slider: distance from the start coil along the path
-function pathGeom() { const P = cfg.pitch; return cfg.bot_axis === "y" ? {start:[0,P], fwd:[0,-1]} : {start:[-P,0], fwd:[1,0]}; }
-function syncSlider() {
-  const {start, fwd} = pathGeom(), s = (cfg.bot_x - start[0]) * fwd[0] + (cfg.bot_y - start[1]) * fwd[1];
-  $("pos").max = 2 * cfg.pitch; $("pos").value = Math.max(0, Math.min(2 * cfg.pitch, s));
-  const names = cfg.bot_axis === "y" ? ["1", "5"] : ["2", "4"];
-  $("posLabel").textContent = `${fmt(s, 0)} mm from coil ${names[0]} (x ${fmt(cfg.bot_x, 0)}, y ${fmt(cfg.bot_y, 0)} mm)`;
-}
-function setPos(s) {
-  const {start, fwd} = pathGeom();
-  cfg.bot_x = Math.round(start[0] + fwd[0] * s); cfg.bot_y = Math.round(start[1] + fwd[1] * s); syncSlider();
-}
-const fx = (v, d = 3) => { const t = v.toFixed(d); return /^-0\.0*$/.test(t) ? t.slice(1) : t; };
-const fmt = (v, d = 2) => (Math.abs(v) >= 10000 || (Math.abs(v) < 0.01 && v !== 0)) ? v.toExponential(2) : v.toFixed(d);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-
-const MAGMA = [[0,0,4],[40,11,84],[101,21,110],[159,42,99],[212,72,66],[245,125,21],[250,193,39],[252,253,191]];
-const DIV = [[5,48,97],[33,102,172],[103,169,207],[209,229,240],[247,247,247],[253,219,199],[239,138,98],[178,24,43],[103,0,31]];
-function ramp(stops, t) {
-  t = Math.max(0, Math.min(1, t)); const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
-  const a = stops[i], b = stops[i + 1]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-}
-const css = c => `rgb(${c.map(Math.round).join(",")})`;
-const gradient = stops => "linear-gradient(90deg," + stops.map(css).join(",") + ")";
-
-let P = null, grid = null, secGrid = null, mut = null, lastGeomKey = "", path = null, pathKey = "", pathToken = 0;
-
-function sizeCanvas(cv, ratio) {
-  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = w * ratio;
-  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px";
-  return [cv.width, cv.height, dpr];
-}
-
-function computeMap(n, currents, mcore, pos) {
-  n = n || 121; currents = currents || P.currents; mcore = mcore === undefined ? P.m_core : mcore; pos = pos || P.bot_pos;
-  const half = cfg.map_half * 1e-3, zp = P.z_top + cfg.plane_gap * 1e-3;
-  const bx = new Float64Array(n * n), by = new Float64Array(n * n), bz = new Float64Array(n * n), hide = new Uint8Array(n * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = -half + 2 * half * i / (n - 1), y = half - 2 * half * j / (n - 1), k = j * n + i;
-    if (P.insideMagnet(pos, x, y, zp)) { hide[k] = 1; continue; }
-    const b = P.field(x, y, zp, currents, mcore, pos); bx[k] = b[0]; by[k] = b[1]; bz[k] = b[2];
-  }
-  grid = {n, half, zp, bx, by, bz, hide, currents, pos};
-}
-
-function computeSection() {
-  const nx = 181, nz = 81, half = cfg.map_half * 1e-3, col = cfg.section === "column";
-  const z0 = -0.5 * P.body_h - 0.010, z1 = P.z_top + 0.040 + (P.has_bot ? (cfg.mag_gap + cfg.mag_thk) * 1e-3 : 0);
-  const bh = new Float64Array(nx * nz), bv = new Float64Array(nx * nz), hide = new Uint8Array(nx * nz);
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-    const s = -half + 2 * half * i / (nx - 1), z = z1 - (z1 - z0) * j / (nz - 1), k = j * nx + i;
-    let h = false;
-    for (const c of [-P.pitch, 0, P.pitch]) {
-      const r = Math.abs(s - c);
-      if (r >= P.r_in - 1e-3 && r <= P.r_out + 1e-3 && Math.abs(z) <= 0.5 * P.win_h + 1e-3) h = true;
-      if (P.has_core && r <= P.core_r + 1e-3 && z >= P.core_z[0] - P.dz_core && z <= P.core_z[P.core_z.length - 1] + P.dz_core) h = true;
-    }
-    const x = col ? 0 : s, y = col ? s : 0;
-    if (!h && P.insideMagnet(P.bot_pos, x, y, z)) h = true;
-    if (P.has_plate && z < P.z_plate) h = true;
-    hide[k] = h ? 1 : 0;
-    if (h) continue;
-    const b = P.field(x, y, z);
-    bh[k] = col ? b[1] : b[0]; bv[k] = b[2];
-  }
-  secGrid = {nx, nz, half, z0, z1, bh, bv, hide};
-}
-
-function arrow(ctx, x0, y0, x1, y1, hs) {
-  const a = Math.atan2(y1 - y0, x1 - x0);
-  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
-  ctx.lineTo(x1 - hs * Math.cos(a - 0.5), y1 - hs * Math.sin(a - 0.5));
-  ctx.moveTo(x1, y1); ctx.lineTo(x1 - hs * Math.cos(a + 0.5), y1 - hs * Math.sin(a + 0.5)); ctx.stroke();
-}
-
-function drawMap() {
-  const cv = $("map"), [W, H, dpr] = sizeCanvas(cv, 1), ctx = cv.getContext("2d");
-  const {n, bx, by, bz, hide} = grid, qty = $("qty").value, val = new Float64Array(n * n);
-  for (let k = 0; k < n * n; k++) val[k] = qty === "bz" ? bz[k] : qty === "bmag" ? Math.hypot(bx[k], by[k], bz[k]) : Math.hypot(bx[k], by[k]);
-  let vmax = 0; for (const v of val) vmax = Math.max(vmax, Math.abs(v)); vmax = vmax || 1e-12;
-  const img = new ImageData(n, n), lin = vmax * 1e-3, logD = Math.log10(1 + vmax / lin), lo = vmax * 1e-4;
-  for (let k = 0; k < n * n; k++) {
-    let c;
-    if (hide[k]) c = [90, 107, 122];
-    else if (qty === "bz") { const v = val[k], t = Math.sign(v) * Math.log10(1 + Math.abs(v) / lin) / logD; c = ramp(DIV, 0.5 + 0.5 * t); }
-    else c = ramp(MAGMA, Math.log10(Math.max(val[k], lo) / lo) / 4);
-    img.data.set([c[0], c[1], c[2], 255], 4 * k);
-  }
-  const off = document.createElement("canvas"); off.width = n; off.height = n; off.getContext("2d").putImageData(img, 0, 0);
-  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, H);
-  const half = grid.half, sx = x => (x + half) / (2 * half) * W, sy = y => (half - y) / (2 * half) * H, sc = W / (2 * half);
-  ctx.lineWidth = 1.5 * dpr; ctx.font = `600 ${13 * dpr}px Inter, sans-serif`; ctx.textAlign = "center";
-  P.centres.forEach(([x, y], i) => {
-    const bw = P.body_w * sc;
-    ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.strokeRect(sx(x) - bw / 2, sy(y) - bw / 2, bw, bw);
-    ctx.strokeStyle = "#c27a3a"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.r_out * sc, 0, 7); ctx.stroke();
-    if (P.has_core) { ctx.strokeStyle = "#555"; ctx.beginPath(); ctx.arc(sx(x), sy(y), P.core_r * sc, 0, 7); ctx.stroke(); }
-    const label = `${i + 1}: ${fmt(grid.currents[i], 1)} A`, ty = sy(y) - bw / 2 - 6 * dpr;
-    ctx.fillStyle = "rgba(255,255,255,.85)"; const tw = ctx.measureText(label).width + 8 * dpr;
-    ctx.fillRect(sx(x) - tw / 2, ty - 14 * dpr, tw, 18 * dpr);
-    ctx.fillStyle = "#0b0b10"; ctx.fillText(label, sx(x), ty);
-  });
-  if (qty !== "bz") {
-    ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 1 * dpr;
-    const step = 8, L = W / n * step * 0.4;
-    for (let j = step / 2; j < n; j += step) for (let i = step / 2; i < n; i += step) {
-      const k = j * n + i, h = Math.hypot(bx[k], by[k]); if (!h || hide[k]) continue;
-      const ux = bx[k] / h, uy = -by[k] / h, cx = i / (n - 1) * W, cy = j / (n - 1) * H;
-      arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 3 * dpr);
-    }
-  }
-  if (P.has_bot) drawBotTop(ctx, sx, sy, sc, dpr, grid.pos);
-  $("bar").style.background = qty === "bz" ? gradient(DIV) : gradient(MAGMA);
-  $("ticks").innerHTML = (qty === "bz" ? [-vmax, -vmax / 30, -lin, 0, lin, vmax / 30, vmax] : [lo, lo * 10, lo * 100, lo * 1000, vmax])
-    .map(v => `<span>${fmt(v * 1e3, 3)}</span>`).join("");
-  const what = {bz: "Bz [mT], symmetric log scale: blue is down, red is up", bmag: "|B| [mT], log scale", bxy: "lateral field [mT], log scale, arrows show direction"}[qty];
-  if (!anim) $("status").textContent = `${what}. Plane ${fmt(cfg.plane_gap, 1)} mm above the body top${P.has_bot ? ", bot magnets included (dashed outline)" : ""}${P.has_plate ? ", steel plate under the coils" : ""}.`;
-}
-
-function drawBotTop(ctx, sx, sy, sc, dpr, pos) {
-  P.mag_off.forEach((o, k) => {
-    const cx = sx(pos[0] + o[0]), cy = sy(pos[1] + o[1]), w = 2 * P.mag_half[0] * sc, h = 2 * P.mag_half[1] * sc, j = P.mag_j[k];
-    ctx.setLineDash([5 * dpr, 3 * dpr]); ctx.strokeStyle = "#00a862"; ctx.lineWidth = 2 * dpr;
-    ctx.strokeRect(cx - w / 2, cy - h / 2, w, h); ctx.setLineDash([]);
-    ctx.strokeStyle = ctx.fillStyle = "#00a862"; ctx.lineWidth = 2 * dpr;
-    const r = Math.min(w, h) * 0.22;
-    if (j[2] > 0) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, r * 0.25, 0, 7); ctx.fill(); }
-    else if (j[2] < 0) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(cx - r * .7, cy - r * .7); ctx.lineTo(cx + r * .7, cy + r * .7); ctx.moveTo(cx + r * .7, cy - r * .7); ctx.lineTo(cx - r * .7, cy + r * .7); ctx.stroke(); }
-    else { const L = Math.min(w, h) * 0.35, ux = Math.sign(j[0]), uy = -Math.sign(j[1]); arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 6 * dpr); }
-  });
-}
-
-function drawSection() {
-  const g = secGrid, ratio = Math.max(0.3, (g.z1 - g.z0) / (2 * g.half));
-  const cv = $("sec"), [W, H, dpr] = sizeCanvas(cv, ratio), ctx = cv.getContext("2d");
-  const N = g.nx * g.nz, mag = new Float64Array(N);
-  for (let k = 0; k < N; k++) if (!g.hide[k]) mag[k] = Math.hypot(g.bh[k], g.bv[k]);
-  const sorted = Array.from(mag).filter(v => v > 0).sort((a, b) => a - b), vmax = sorted[Math.floor(sorted.length * 0.99)] || 1e-12;
-  const lo = vmax * 1e-4, img = new ImageData(g.nx, g.nz);
-  for (let k = 0; k < N; k++) {
-    const c = g.hide[k] ? [40, 40, 40] : ramp(MAGMA, Math.log10(Math.max(mag[k], lo) / lo) / 4);
-    img.data.set([c[0], c[1], c[2], 255], 4 * k);
-  }
-  const off = document.createElement("canvas"); off.width = g.nx; off.height = g.nz; off.getContext("2d").putImageData(img, 0, 0);
-  ctx.drawImage(off, 0, 0, W, H);
-  const sx = s => (s + g.half) / (2 * g.half) * W, sz = z => (g.z1 - z) / (g.z1 - g.z0) * H, col = cfg.section === "column";
-  const names = col ? ["5", "3", "1"] : ["2", "3", "4"];
-  ctx.lineWidth = 1 * dpr; ctx.font = `600 ${12 * dpr}px Inter, sans-serif`; ctx.textAlign = "center";
-  [-P.pitch, 0, P.pitch].forEach((c, k) => {
-    for (const s of [-1, 1]) {
-      const xa = s > 0 ? c + P.r_in : c - P.r_out;
-      ctx.fillStyle = "#c27a3a"; ctx.fillRect(sx(xa), sz(0.5 * P.win_h), sx(xa + P.r_out - P.r_in) - sx(xa), sz(-0.5 * P.win_h) - sz(0.5 * P.win_h));
-    }
-    if (P.has_core) {
-      const zt = P.core_z[P.core_z.length - 1] + P.dz_core / 2, zb = P.core_z[0] - P.dz_core / 2;
-      ctx.fillStyle = "#8a8f96"; ctx.fillRect(sx(c - P.core_r), sz(zt), sx(c + P.core_r) - sx(c - P.core_r), sz(zb) - sz(zt));
-    }
-    ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.strokeRect(sx(c - P.body_w / 2), sz(P.z_top), sx(c + P.body_w / 2) - sx(c - P.body_w / 2), sz(-P.z_top) - sz(P.z_top));
-    ctx.fillStyle = "#fff"; ctx.fillText(`coil ${names[k]}`, sx(c), sz(-P.z_top) + 14 * dpr);
-  });
-  if (P.has_bot) {
-    const pos = P.bot_pos, onPlane = col ? Math.abs(pos[0]) < P.mag_half[0] : Math.abs(pos[1]) < P.mag_half[1];
-    P.mag_off.forEach((o, k) => {
-      const s0 = col ? pos[1] + o[1] : pos[0] + o[0], hw = col ? P.mag_half[1] : P.mag_half[0], zc = o[2], hz = P.mag_half[2], j = P.mag_j[k];
-      ctx.fillStyle = onPlane ? "#5a6b7a" : "rgba(90,107,122,.35)"; ctx.strokeStyle = "#fff";
-      ctx.fillRect(sx(s0 - hw), sz(zc + hz), sx(s0 + hw) - sx(s0 - hw), sz(zc - hz) - sz(zc + hz));
-      ctx.strokeRect(sx(s0 - hw), sz(zc + hz), sx(s0 + hw) - sx(s0 - hw), sz(zc - hz) - sz(zc + hz));
-      const jh = col ? j[1] : j[0], m = Math.hypot(jh, j[2]) || 1, L = Math.min(sx(s0 + hw) - sx(s0 - hw), sz(zc - hz) - sz(zc + hz)) * 0.35;
-      ctx.lineWidth = 2 * dpr; arrow(ctx, sx(s0) - jh / m * L, sz(zc) + j[2] / m * L, sx(s0) + jh / m * L, sz(zc) - j[2] / m * L, 6 * dpr); ctx.lineWidth = 1 * dpr;
-    });
-  }
-  if (P.has_plate) {
-    const tp = Math.max(cfg.plate_t * 1e-3, (g.z1 - g.z0) * 0.012);
-    ctx.fillStyle = "#b9c2ca"; ctx.fillRect(0, sz(P.z_plate), W, sz(P.z_plate - tp) - sz(P.z_plate));
-    ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(`steel plate ${fmt(cfg.plate_t, 1)} mm${cfg.plate_t * 1e-3 < tp ? " (drawn thicker)" : ""}; field below it not shown`, 8 * dpr, sz(P.z_plate - tp) + 4 * dpr); ctx.textAlign = "center";
-  }
-  ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.strokeStyle = "#5ff0b4"; ctx.beginPath(); ctx.moveTo(0, sz(grid.zp)); ctx.lineTo(W, sz(grid.zp)); ctx.stroke(); ctx.setLineDash([]);
-  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1 * dpr;
-  const st = 6, L = W / g.nx * st * 0.42;
-  for (let j = 3; j < g.nz; j += st) for (let i = 3; i < g.nx; i += st) {
-    const k = j * g.nx + i; if (g.hide[k]) continue; const m = Math.hypot(g.bh[k], g.bv[k]); if (!m) continue;
-    const ux = g.bh[k] / m, uy = -g.bv[k] / m, cx = i / (g.nx - 1) * W, cy = j / (g.nz - 1) * H;
-    arrow(ctx, cx - ux * L, cy - uy * L, cx + ux * L, cy + uy * L, 3 * dpr);
-  }
-  $("bar2").style.background = gradient(MAGMA);
-  $("ticks2").innerHTML = [lo, lo * 10, lo * 100, lo * 1000, vmax].map(v => `<span>${fmt(v * 1e3, 3)} mT</span>`).join("");
-  $("secTitle").textContent = col ? "Vertical section through coils 5-3-1" : "Vertical section through coils 2-3-4";
-}
-
-function card(title, big, sub, cls) { return `<div class="card ${cls || ""}"><div class="sub">${title}</div><div class="big">${big}</div><div class="sub">${sub}</div></div>`; }
-
-function drawTables() {
-  const zp = grid.zp, rows = P.centres.map(([x, y], i) => {
-    const bp = P.field(x, y, zp)[2], bt = P.field(x, y, P.z_top)[2];
-    const core = P.m_core ? Math.max(...P.m_core[i].map(Math.abs)) * M.MU0 : 0;
-    return {i, I: P.currents[i], pw: P.currents[i] ** 2 * P.r20, bp, bt, core};
-  });
-  const maxB = Math.max(...rows.map(r => Math.abs(r.bp))) || 1;
-  $("atcoils").innerHTML = `<thead><tr><th>Coil</th><th>Current [A]</th><th>Power [W]</th><th>Bz on plane [mT]</th><th>Share of strongest</th><th>Bz at body top [mT]</th>${P.has_core ? "<th>Peak core B [T]</th>" : ""}</tr></thead><tbody>` +
-    rows.map(r => `<tr><td>${r.i + 1}</td><td>${fmt(r.I, 2)}</td><td>${fmt(r.pw, 2)}</td><td>${fmt(r.bp * 1e3, 3)}</td>
-      <td><div class="barcell"><span class="b" style="width:${Math.max(1, 60 * Math.abs(r.bp) / maxB)}px"></span>${(100 * Math.abs(r.bp) / maxB).toFixed(Math.abs(r.bp) / maxB < 0.1 ? 2 : 0)} %</div></td>
-      <td>${fmt(r.bt * 1e3, 3)}</td>${P.has_core ? `<td>${r.core.toFixed(3)}${r.core > 1.3 ? " (near saturation)" : ""}</td>` : ""}</tr>`).join("") + "</tbody>";
-  $("atcoilsNote").textContent = "Values at the centre of each coil from all five coils, the cores and the bot magnets, for the currents you entered. The cards below are for the coils alone.";
-
-  const one = [0, 0, 1, 0, 0], mc1 = P.solveCores(one, null);
-  const own = P.field(0, 0, zp, one, mc1, null)[2], nb = P.field(P.pitch, 0, zp, one, mc1, null)[2];
-  $("cards").innerHTML = [
-    card("Field at a neighbour", `${fmt(nb * 1e3, 4)} mT`, `per 1 A in coil 3, at the centre of coil 4 on the plane (${(100 * Math.abs(nb / own)).toFixed(2)} % of coil 3's own ${fmt(own * 1e3, 2)} mT)`),
-    card("Mutual inductance, neighbours", `${fmt(mut.neighbour * 1e6, 2)} µH`, `centre to arm, ${fmt(cfg.pitch, 0)} mm apart; k about ${Math.abs(mut.neighbour / P.l_wheeler).toFixed(4)} of the air-core L`),
-    card("Mutual inductance, corner arms", `${fmt(mut.corner * 1e6, 2)} µH`, `for example coil 1 to 2, ${fmt(cfg.pitch * Math.SQRT2, 0)} mm apart`),
-    card("Mutual inductance, opposite arms", `${fmt(mut.opposite * 1e6, 2)} µH`, `coil 2 to 4, ${fmt(2 * cfg.pitch, 0)} mm apart`),
-    card("Induced voltage in a neighbour", `${fmt(Math.abs(mut.neighbour) * 1e6, 2)} mV`, "when coil 3 changes by 1 A in 1 ms (V = M di/dt)")
-  ].join("");
-}
-
-function drawForceCards() {
-  if (!P.has_bot) { $("forceCards").innerHTML = `<p class="status">Switch on "Bot on the platform" to see forces.</p>`; return; }
-  const u = P.botUnitData(P.bot_pos), f = P.botForce(u, P.currents).f, f0 = P.botForce(u, [0, 0, 0, 0, 0]).f;
-  const {fwd} = pathGeom(), dir = cfg.bot_axis === "y" ? "toward coil 5" : "toward coil 4";
-  const fw = f[0] * fwd[0] + f[1] * fwd[1], sd = fwd[0] * f[1] - fwd[1] * f[0], c0 = f0[0] * fwd[0] + f0[1] * fwd[1];
-  $("forceCards").innerHTML = [
-    card(`Push ${dir}`, `${fx(fw)} N`, `with the coil currents entered above, bot at x ${fmt(cfg.bot_x, 0)}, y ${fmt(cfg.bot_y, 0)} mm`, fw >= 1.98 ? "good" : ""),
-    card("Sideways", `${fx(sd)} N`, "positive is to the left of the direction of travel"),
-    card("Downward pull", `${fx(-f[2], 2)} N`, "negative means the bot is lifted"),
-    card("Cogging at 0 A", `${fx(c0)} N`, `push ${dir} from the iron cores alone; down ${fx(-f0[2], 2)} N`),
-    card("Magnet mass", `${fmt(P.bot_mass_kg * 1e3, 0)} g`, `${cfg.mag_n} blocks at ferrite density 4.9 g/cm³`)
-  ].join("");
-}
-
-// ---------- path study ----------
-function runPath() {
-  stopAnim();
-  if (!P || !P.has_bot) { path = null; drawPath(); return; }
-  const token = ++pathToken, iDrive = cfg.drive_current, {fwd, start, s} = P.pathSetup(cfg.path_step), Pm = P;
-  const res = {s: [], f_fwd: [], f_side: [], f_down: [], cog_fwd: [], cog_down: [], coils: [], power: [], f_fwd_best1: []};
-  $("pathStatus").textContent = "Computing…"; $("prog").style.width = "0";
-  let k = 0;
-  const stepFn = () => {
-    if (token !== pathToken) return;
-    const t0 = performance.now();
-    while (k < s.length && performance.now() - t0 < 60) {
-      const r = Pm.pathPoint([start[0] + fwd[0] * s[k], start[1] + fwd[1] * s[k]], fwd, iDrive);
-      res.s.push(s[k]); for (const key in r) res[key].push(r[key]); k++;
-    }
-    $("prog").style.width = (100 * k / s.length) + "%";
-    path = res; drawPath();
-    if (k < s.length) setTimeout(stepFn, 0);
-    else { $("pathStatus").textContent = `Done: ${s.length} positions at ${fmt(iDrive, 1)} A.`; startMotion(); }
-  };
-  setTimeout(stepFn, 0);
-}
-
-function lineChart(cv, ratio, series, opts) {
-  const [W, H, dpr] = sizeCanvas(cv, ratio), ctx = cv.getContext("2d");
-  const ink = getComputedStyle(document.body).color, mute = getComputedStyle(document.querySelector(".status")).color;
-  ctx.clearRect(0, 0, W, H);
-  const padL = 52 * dpr, padR = 14 * dpr, padT = 14 * dpr, padB = 34 * dpr;
-  const xMax = opts.xMax, all = series.flatMap(s => s.y).concat(opts.refs || []);
-  let yMin = Math.min(0, ...all), yMax = Math.max(0.1, ...all); const pad = (yMax - yMin) * 0.08; yMin -= pad; yMax += pad;
-  const X = x => padL + (W - padL - padR) * x / xMax, Y = y => padT + (H - padT - padB) * (yMax - y) / (yMax - yMin);
-  ctx.font = `${12 * dpr}px Inter, sans-serif`; ctx.fillStyle = mute; ctx.strokeStyle = "rgba(128,128,128,.25)"; ctx.lineWidth = 1 * dpr;
-  const stepY = niceStep((yMax - yMin) / 5);
-  ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (let v = Math.ceil(yMin / stepY) * stepY; v <= yMax; v += stepY) { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(W - padR, Y(v)); ctx.stroke(); ctx.fillText(fmt(v, stepY < 1 ? 1 : 0), padL - 6 * dpr, Y(v)); }
-  ctx.textAlign = "center"; ctx.textBaseline = "top";
-  (opts.marks || []).forEach(m => { ctx.strokeStyle = "#c27a3a"; ctx.beginPath(); ctx.moveTo(X(m.x), padT); ctx.lineTo(X(m.x), H - padB); ctx.stroke(); ctx.fillStyle = "#c27a3a"; ctx.fillText(m.label, X(m.x), H - padB + 4 * dpr); });
-  ctx.strokeStyle = ink; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(W - padR, Y(0)); ctx.stroke();
-  (opts.refLines || []).forEach(r => { ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.strokeStyle = ink; ctx.beginPath(); ctx.moveTo(padL, Y(r.y)); ctx.lineTo(W - padR, Y(r.y)); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = ink; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(r.label, W - padR, Y(r.y) - 2 * dpr); });
-  series.forEach(s => {
-    ctx.strokeStyle = s.color; ctx.lineWidth = s.w * dpr; ctx.setLineDash(s.dash ? s.dash.map(v => v * dpr) : []);
-    ctx.beginPath(); s.x.forEach((x, i) => i ? ctx.lineTo(X(x), Y(s.y[i])) : ctx.moveTo(X(x), Y(s.y[i]))); ctx.stroke(); ctx.setLineDash([]);
-    if (s.label && s.y.length) { ctx.fillStyle = s.color; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; const i = s.labelAt ?? Math.floor(s.y.length * 0.03); ctx.fillText(s.label, X(s.x[i]) + 4 * dpr, Y(s.y[i]) - 3 * dpr); }
-  });
-  if (opts.cursor !== undefined) { ctx.strokeStyle = "#00a862"; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(X(opts.cursor), padT); ctx.lineTo(X(opts.cursor), H - padB); ctx.stroke(); }
-  ctx.fillStyle = mute; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(opts.yLabel, padL + 4 * dpr, padT);
-  cv._toX = px => (px * dpr - padL) / (W - padL - padR) * xMax;
-}
-function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p; }
-
-function drawPath() {
-  const names = cfg.bot_axis === "y" ? ["1", "3", "5"] : ["2", "3", "4"];
-  $("pathTitle").textContent = `Moving from coil ${names[0]} to coil ${names[2]}`;
-  if (!path || !path.s.length) { $("pathChart").getContext("2d").clearRect(0, 0, 9999, 9999); $("pathCards").innerHTML = ""; return; }
-  const xs = path.s.map(v => v * 1e3), xMax = 2 * cfg.pitch, marks = [0, cfg.pitch, 2 * cfg.pitch].map((x, i) => ({x, label: `coil ${names[i]}`}));
-  const {start, fwd} = pathGeom(), cursor = anim ? anim.sNow * 1e3 : animHold !== null ? animHold * 1e3 : (cfg.bot_x - start[0]) * fwd[0] + (cfg.bot_y - start[1]) * fwd[1];
-  lineChart($("pathChart"), 0.38, [
-    {x: xs, y: path.cog_fwd, color: "#8a8f96", w: 1.5, dash: [5, 4], label: "cogging at 0 A", labelAt: Math.floor(xs.length * 0.55)},
-    {x: xs, y: path.f_fwd_best1, color: "#4f81bd", w: 1.5, dash: [2, 3], label: "best single coil", labelAt: Math.floor(xs.length * 0.3)},
-    {x: xs, y: path.f_fwd, color: "#00a862", w: 3, label: "all helpful coils on", labelAt: Math.floor(xs.length * 0.12)}
-  ], {xMax, marks, refLines: [{y: 1.98, label: "rolling target 1.98 N"}], refs: [1.98], yLabel: `push toward coil ${names[2]} [N]`, cursor});
-  lineChart($("downChart"), 0.2, [
-    {x: xs, y: path.cog_down, color: "#8a8f96", w: 1.5, dash: [5, 4], label: "at 0 A", labelAt: Math.floor(xs.length * 0.55)},
-    {x: xs, y: path.f_down, color: "#4f81bd", w: 2.5, label: "driven", labelAt: Math.floor(xs.length * 0.12)}
-  ], {xMax, marks, yLabel: "downward pull [N]", cursor});
-  const f = path.f_fwd, mn = Math.min(...f), at = xs[f.indexOf(mn)], mean = f.reduce((a, b) => a + b, 0) / f.length;
-  const ok = f.filter(v => v >= 1.98).length / f.length * 100, pmax = Math.max(...path.power), cmax = Math.max(...path.cog_fwd.map(Math.abs));
-  $("pathCards").innerHTML = [
-    card("Weakest push on the path", `${fmt(mn, 2)} N`, `at ${fmt(at, 0)} mm from coil ${names[0]}`, mn >= 1.98 ? "good" : "bad"),
-    card("Mean push", `${fmt(mean, 2)} N`, `${ok.toFixed(0)} % of the path at or above 1.98 N`),
-    card("Largest cogging", `${fmt(cmax, 2)} N`, "sideways pull of the cores at 0 A, along the path"),
-    card("Largest downward pull", `${fmt(Math.max(...path.f_down), 2)} N`, "adds to the normal force, and so to rolling friction"),
-    card("Peak power", `${fmt(pmax, 0)} W`, `all coils that are on, at ${fmt(cfg.drive_current, 1)} A`),
-    motion ? (motion.reached
-      ? card(`Time from coil ${names[0]} to coil ${names[2]}`, `${fmt(motion.t[motion.t.length - 1], 2)} s`, `released at rest, ${fmt(cfg.moved_mass, 1)} kg, top speed ${fmt(Math.max(...motion.v), 2)} m/s`, "good")
-      : card("Motion", `stalls at ${fmt(motion.s[motion.s.length - 1] * 1e3, 0)} mm`, `push there is below rolling friction (${fmt(cfg.moved_mass, 1)} kg, ${fmt(cfg.mu_roll, 2)})`, "bad")) : ""
-  ].join("");
-}
-
-// ---------- motion and animation ----------
-let motion = null, anim = null, animHold = null;
-function interpIdx(sv) { let i = 0; path.s.forEach((s, k) => { if (Math.abs(s - sv) < Math.abs(path.s[i] - sv)) i = k; }); return i; }
-function startMotion() {
-  if (!path || !path.s.length) return;
-  motion = P.motion(path); drawPath();
-  playMotion();
-}
-function playMotion() {
-  stopAnim();
-  if (!motion) return;
-  const names = cfg.bot_axis === "y" ? ["1", "5"] : ["2", "4"];
-  if (motion.stalled && motion.t.length <= 1) {
-    $("motionStatus").textContent = `The bot cannot start: at coil ${names[0]} the push is ${fmt(path.f_fwd[0], 2)} N, below the rolling friction of about ${fmt(cfg.mu_roll * (cfg.moved_mass * 9.81 + path.f_down[0]), 2)} N.`;
-    return;
-  }
-  const {start, fwd} = pathGeom(), speed = parseFloat($("speed").value) || 0.25, t0 = performance.now(), tEnd = motion.t[motion.t.length - 1];
-  const Pm = P, token = {};
-  anim = token; anim.sNow = 0;
-  const frame = () => {
-    if (anim !== token) return;
-    const tSim = Math.min(tEnd, (performance.now() - t0) / 1000 * speed);
-    let k = 0; while (k + 1 < motion.t.length && motion.t[k + 1] <= tSim) k++;
-    const sNow = motion.s[k], vNow = motion.v[k], i = interpIdx(sNow);
-    anim.sNow = sNow;
-    const pos = [start[0] * 1e-3 + fwd[0] * sNow, start[1] * 1e-3 + fwd[1] * sNow], cur = path.coils[i];
-    const mc = Pm.solveCores(cur, pos);
-    computeMap(61, cur, mc, pos); drawMap(); drawPath();
-    $("motionStatus").textContent = `t ${fmt(tSim, 2)} s, ${fmt(sNow * 1e3, 0)} mm from coil ${names[0]}, speed ${fmt(vNow, 2)} m/s, push ${fmt(path.f_fwd[i], 2)} N. Coils on: ` +
-      (cur.map((c, j) => c ? `${j + 1} ${c > 0 ? "+" : "−"}${fmt(Math.abs(c), 1)} A` : "").filter(Boolean).join(", ") || "none");
-    if (tSim < tEnd) requestAnimationFrame(frame);
-    else {
-      anim = null; animHold = sNow;
-      $("motionStatus").textContent = motion.reached
-        ? `Reached coil ${names[1]} in ${fmt(tEnd, 2)} s, top speed ${fmt(Math.max(...motion.v), 2)} m/s. The map shows the last position; press Simulate to return to your own currents.`
-        : `Stalled at ${fmt(sNow * 1e3, 0)} mm after ${fmt(tEnd, 2)} s: the push there is below rolling friction.`;
-      drawPath();
-    }
-  };
-  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    anim = null; $("motionStatus").textContent = motion.reached ? `Reaches coil ${names[1]} in ${fmt(tEnd, 2)} s (animation off: reduced motion is set).` : `Stalls at ${fmt(motion.s[motion.s.length - 1] * 1e3, 0)} mm.`; return;
-  }
-  requestAnimationFrame(frame);
-}
-function stopAnim() { anim = null; animHold = null; }
-
-function pathHover(ev) {
-  if (!path || !path.s.length) return;
-  const cv = $("pathChart"), r = cv.getBoundingClientRect(), x = cv._toX(ev.clientX - r.left);
-  let i = 0; path.s.forEach((s, k) => { if (Math.abs(s * 1e3 - x) < Math.abs(path.s[i] * 1e3 - x)) i = k; });
-  const on = path.coils[i].map((c, j) => c ? `coil ${j + 1} ${c > 0 ? "+" : "−"}${fmt(Math.abs(c), 1)} A` : "").filter(Boolean).join(", ");
-  $("pathReadout").textContent = `${fmt(path.s[i] * 1e3, 0)} mm: push ${fmt(path.f_fwd[i], 2)} N (single coil ${fmt(path.f_fwd_best1[i], 2)}, cogging ${fmt(path.cog_fwd[i], 2)}), down ${fmt(path.f_down[i], 2)} N. Coils on: ${on || "none"}. Click to move the bot here.`;
-}
-
-function drawDerived() {
-  const tau = P.l_wheeler / P.r20;
-  const lines = [
-    ["Winding outer dia", `${fmt(2 * P.r_out * 1e3, 1)} mm`], ["Winding window height", `${fmt(P.win_h * 1e3, 1)} mm`],
-    ["Wire length", `${fmt(P.wire_len, 1)} m`], ["Copper mass", `${fmt(P.m_cu * 1e3, 0)} g`],
-    ["Resistance at 20 C", `${fmt(P.r20, 3)} Ω`], ["Inductance (air, Wheeler)", `${fmt(P.l_wheeler * 1e3, 3)} mH`],
-    ["Time constant L/R", `${fmt(tau * 1e3, 2)} ms`], ["Power at 1 A", `${fmt(P.r20, 2)} W`]
-  ];
-  let html = lines.map(l => `<div><span>${l[0]}</span><b>${l[1]}</b></div>`).join("");
-  if (!P.fits) html += `<p class="warn" style="margin:8px 0 0">These turns need a ${fmt(2 * P.r_out * 1e3, 1)} mm winding, wider than the ${fmt(cfg.body_w, 0)} mm body. Raise the body height or width, or use thinner wire.</p>`;
-  if (cfg.pitch < cfg.body_w) html += `<p class="warn" style="margin:8px 0 0">The pitch is smaller than the coil body: the coils overlap.</p>`;
-  if (P.has_core && cfg.core_d > cfg.bore_d) html += `<p class="warn" style="margin:8px 0 0">The core is wider than the bore.</p>`;
-  if (P.has_core && cfg.core_len > cfg.body_h) html += `<p class="warn" style="margin:8px 0 0">Core length is capped at the body height.</p>`;
-  if (P.has_plate) {
-    const bp = Math.max(...P.plateFluxDensity(P.currents, P.m_core, P.bot_pos));
-    $("plateNote").innerHTML = `Image strength ${P.plate_R.toFixed(2)} (1 is ideal iron; ${P.plate_R_lin.toFixed(2)} before saturation). ` +
-      (P.plate_sat_note ? `<span class="warn">${esc(P.plate_sat_note[0].toUpperCase() + P.plate_sat_note.slice(1))}.</span> ` : "") +
-      `Plate flux density near the coils now: about ${fmt(bp, 2)} T.`;
-  } else $("plateNote").textContent = "No plate: the field below the coils is open air.";
-  if (P.has_bot && cfg.plane_gap >= cfg.mag_gap) html += `<p class="warn" style="margin:8px 0 0">The map plane cuts through the magnets; their inside is drawn grey.</p>`;
-  $("derived").innerHTML = html;
-}
-
-function cfgJSON() { const out = {}; Object.keys(M.DEFAULTS).forEach(k => out[k] = cfg[k]); return JSON.stringify(out, null, 1); }
-
-let busy = false, pending = false;
-function run(withPath) {
-  if (busy) { pending = true; return; }
-  stopAnim();
-  fromForm(); syncSlider();
-  try { localStorage.setItem("plusfield.cfg.v2", JSON.stringify(cfg)); } catch (e) {}
-  $("cfgText").value = cfgJSON();
-  $("status").textContent = "Computing…";
-  busy = true;
-  setTimeout(() => {
-    try {
-      P = new M.Platform(cfg);
-      const geomKey = JSON.stringify([cfg.body_w, cfg.body_h, cfg.flange, cfg.bore_d, cfg.wire_d, cfg.enamel, cfg.turns, cfg.pitch, cfg.core, cfg.core_d, cfg.core_len, cfg.core_mu_r, cfg.plate, cfg.plate_t, cfg.plate_mu_r, cfg.plate_gap, cfg.plate_saturation, cfg.plate_bsat, cfg.drive_current]);
-      if (geomKey !== lastGeomKey) { mut = P.mutuals(); lastGeomKey = geomKey; }
-      computeMap(); computeSection();
-      drawDerived(); drawMap(); drawSection(); drawTables(); drawForceCards();
-      const pk = JSON.stringify([geomKey, cfg.plate, cfg.plate_t, cfg.plate_mu_r, cfg.plate_gap, cfg.plate_saturation, cfg.plate_bsat, cfg.bot, cfg.bot_axis, cfg.mag_gap, cfg.mag_n, cfg.mag_len, cfg.mag_wid, cfg.mag_thk, cfg.mag_space, cfg.mag_br, cfg.mag_pattern, cfg.mag_dirs, cfg.drive_current, cfg.path_step]);
-      if (pk !== pathKey || withPath) { pathKey = pk; runPath(); } else drawPath();
-    } catch (e) {
-      $("status").textContent = "Could not compute: " + e.message;
-    }
-    busy = false;
-    if (pending) { pending = false; run(); }
-  }, 20);
-}
-
-let timer = null;
-const schedule = () => { clearTimeout(timer); timer = setTimeout(() => run(), 400); };
-document.querySelectorAll("aside input:not(#pos), aside select, #plane_gap, #map_half, #drive_current, #path_step").forEach(el => el.addEventListener("input", schedule));
-$("pos").addEventListener("input", () => { setPos(+$("pos").value); schedule(); });
-$("section").addEventListener("change", () => { fromForm(); computeSection(); drawSection(); });
-$("qty").addEventListener("change", () => grid && drawMap());
-$("run").addEventListener("click", () => run());
-$("runPath").addEventListener("click", () => run(true));
-$("replay").addEventListener("click", () => { if (path) { motion = P.motion(path); playMotion(); } });
-$("stopAnim").addEventListener("click", () => { stopAnim(); computeMap(); drawMap(); drawPath(); });
-["moved_mass", "mu_roll"].forEach(id => $(id).addEventListener("input", () => { fromForm(); if (path && P) { motion = P.motion(path); drawPath(); } }));
-document.querySelectorAll("[data-br]").forEach(b => b.addEventListener("click", () => { $("mag_br").value = b.dataset.br; schedule(); }));
-document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
-  Object.assign(cfg, PRESETS[b.dataset.preset]); setPos(cfg.pitch * 0.5); toForm(); run();
-}));
-$("map").addEventListener("mousemove", ev => {
-  if (!grid) return;
-  const r = ev.currentTarget.getBoundingClientRect(), half = grid.half;
-  const x = -half + 2 * half * (ev.clientX - r.left) / r.width, y = half - 2 * half * (ev.clientY - r.top) / r.height;
-  if (P.insideMagnet(P.bot_pos, x, y, grid.zp)) { $("readout").textContent = `x ${fmt(x * 1e3, 1)} mm, y ${fmt(y * 1e3, 1)} mm: inside a magnet. Click to move the bot.`; return; }
-  const b = P.field(x, y, grid.zp);
-  $("readout").textContent = `x ${fmt(x * 1e3, 1)} mm, y ${fmt(y * 1e3, 1)} mm: Bx ${fmt(b[0] * 1e3, 3)}, By ${fmt(b[1] * 1e3, 3)}, Bz ${fmt(b[2] * 1e3, 3)}, |B| ${fmt(Math.hypot(...b) * 1e3, 3)} mT. Click to move the bot here.`;
-});
-$("map").addEventListener("click", ev => {
-  if (!grid || !cfg.bot) return;
-  const r = ev.currentTarget.getBoundingClientRect(), half = cfg.map_half;
-  cfg.bot_x = Math.round(-half + 2 * half * (ev.clientX - r.left) / r.width); cfg.bot_y = Math.round(half - 2 * half * (ev.clientY - r.top) / r.height);
-  syncSlider(); run();
-});
-$("pathChart").addEventListener("mousemove", pathHover);
-$("pathChart").addEventListener("click", ev => {
-  if (!path) return; const cv = $("pathChart"), r = cv.getBoundingClientRect();
-  setPos(Math.max(0, Math.min(2 * cfg.pitch, Math.round(cv._toX(ev.clientX - r.left))))); run();
-});
-
-$("loadCfg").addEventListener("click", () => {
-  try {
-    const c = JSON.parse($("cfgText").value);
-    if (c.currents && (!Array.isArray(c.currents) || c.currents.length !== 5)) throw new Error("currents needs 5 values");
-    cfg = Object.assign({}, M.DEFAULTS, c); toForm(); run(); $("cfgMsg").textContent = "Loaded.";
-  } catch (e) { $("cfgMsg").textContent = "Not loaded: " + e.message; }
-});
-async function copy(text, msg) {
-  try { await navigator.clipboard.writeText(text); $(msg).textContent = "Copied."; }
-  catch (e) { $(msg).textContent = "Copy was blocked here; select the text and copy it by hand."; }
-}
-$("copyCfg").addEventListener("click", () => copy($("cfgText").value, "cfgMsg"));
-$("copyPy").addEventListener("click", () => copy($("pyCode").textContent, "pyMsg"));
-fetch("plus_field.py.txt").then(r => r.ok ? r.text() : Promise.reject(r.status)).then(t => $("pyCode").textContent = t)
-  .catch(() => $("pyCode").textContent = "The script could not be loaded here. It is plus_field.py in the same folder.");
-
-let resizeTimer = null;
-new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (grid) { drawMap(); drawSection(); drawPath(); } }, 150); }).observe(document.body);
-
-toForm(); run();
-}
-</script>
+<script src="app.js"></script>
 </body>
 </html>
